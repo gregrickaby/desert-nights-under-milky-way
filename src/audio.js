@@ -1,0 +1,486 @@
+// ============================================================================
+// sound: a desert night made from oscillators and noise (no sample files)
+// ============================================================================
+// One fixed Web Audio graph, built on the first click. Nothing is created after that: every call, chirp and gust
+// is a pooled voice driven by parameter automation from a 10 Hz timer (not the frame loop).
+let AC = null, SND = null, muted = false;
+const beamQ = new Float32Array(4);   // a beam-out waiting for the next tick: x, y, z, pending
+const scareQ = new Float64Array(2);  // a riser waiting for the next tick, and the audio time its stabs land
+scareQ[1] = -1e10;
+const VOL = 0.85;
+function mkSound(ac) {
+  const sr = ac.sampleRate;
+  const N = (C, o, ...to) => { const n = new C(ac, o); for (const d of to) n.connect(d); if (n.start) n.start(); return n; };
+  const G = (gain, ...to) => N(GainNode, { gain }, ...to);
+  const BQ = (type, frequency, Q, ...to) => N(BiquadFilterNode, { type, frequency, Q }, ...to);
+  const nbuf = (secs, f) => { const n = round(sr * secs), b = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: sr }); f(b.getChannelData(0), n); return b; };
+  const src = (buffer, playbackRate, ...to) => N(AudioBufferSourceNode, { buffer, loop: true, playbackRate }, ...to);
+  // every placed source feeds a lowpass first, which tick darkens with distance like air does
+  const AP = new Float32Array(96), airF = [];
+  const pan = (p, ref, roll, ...to) => {
+    const pn = N(PannerNode, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: ref, rolloffFactor: roll, positionX: p[0], positionY: p[1], positionZ: p[2] }, ...to), lp = BQ('lowpass', 20000, 0, pn);
+    lp.p = pn; lp.ai = airF.length; airF.push(lp); AP[lp.ai * 3] = p[0]; AP[lp.ai * 3 + 1] = p[1]; AP[lp.ai * 3 + 2] = p[2]; return lp;
+  };
+  const osc = (type, frequency, ...to) => N(OscillatorNode, { type, frequency }, ...to);
+
+  // noise loops: brown (the end cross-fades into the start) and white
+  const brown = nbuf(13, (d, n) => { for (let i = 0, b = 0; i < n + 8192; i++) { b = (b + 0.02 * (rnd() * 2 - 1)) / 1.02; if (i < n) d[i] = b * 3.5; else { const k = (i - n) / 8192; d[i - n] = d[i - n] * k + b * 3.5 * (1 - k); } } });
+  const white = nbuf(5, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() * 2 - 1; });
+  // wob: a smooth random wander in -1..1 that loops cleanly, used to jitter pitch
+  const wob = nbuf(9, (d, n) => { const K = 72, k = new Float32Array(K); for (let j = 0; j < K; j++) k[j] = rnd() * 2 - 1; for (let i = 0; i < n; i++) { const u = i / n * K, j = floor(u), w = 0.5 - 0.5 * cos(PI * (u - j)); d[i] = k[j] * (1 - w) + k[(j + 1) % K] * w; } });
+  // insects. field cricket: chirps of three or four pulses; tree cricket: a steady trill; katydid: dry ticking phrases
+  // as recorded: four or five pulses about 46 ms apart, a chirp every 0.4 s; each pulse a near-pure tone that starts
+  // at full strength, fades a little, and drops about 8% in pitch over its last half
+  const field = nbuf(7, (d, n) => {
+    for (let t = 0.1; t < 6.5; t += rr(0.36, 0.46)) {
+      const f = 4500 * rr(0.99, 1.01), sp = rr(0.044, 0.05);
+      for (let p = 0, np = rnd() < 0.6 ? 4 : 5; p < np; p++) {
+        const s = round((t + p * sp * rr(0.97, 1.03)) * sr), L = round(rr(0.02, 0.024) * sr), a = rr(0.5, 0.65);
+        for (let i = 0, ph = 0; i < L; i++) { const x = i / L, gl = x < 0.45 ? 0 : ((x - 0.45) / 0.55) ** 2; ph += TAU * f * (1 - 0.08 * gl) / sr; d[s + i] += (sin(ph) + 0.02 * sin(2 * ph)) * min(x / 0.12, 1) ** 2 * (1 - 0.55 * x) * min((1 - x) / 0.08, 1) * a; }
+      }
+    }
+  });
+  // the trill's pitch and pulse depth wander with whole cycles per loop, so the seam stays clean
+  const trill = nbuf(2, (d, n) => { for (let i = 0, ph = 0; i < n; i++) { const t = i / sr; ph += TAU * (2900 + 12 * sin(PI * t)) / sr; d[i] = (sin(ph) + 0.15 * sin(2 * ph)) * (0.5 - 0.5 * cos(TAU * 42 * t)) ** 2 * (0.85 + 0.15 * sin(TAU * 1.5 * t)) * 0.6; } });
+  const katy = nbuf(5.5, (d, n) => { for (let t = 0.2; t < 5; t += rr(1, 1.4)) for (let p = 0; p < 3; p++) { const s = round((t + p * 0.13) * sr), L = round(0.045 * sr); for (let i = 0; i < L; i++) d[s + i] += (rnd() * 2 - 1) * sin(TAU * 8700 * i / sr) * sin(PI * i / L) * 0.9; } });
+  // canyon impulse response: quick slap echoes off close walls, then a short tail
+  const ir = nbuf(2.6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / sr; d[i] = (rnd() * 2 - 1) * exp(-t * 2.4) * (1 - exp(-t * 60)) * 0.5; } for (const [t, a] of [[0.031, 0.9], [0.067, 0.7], [0.11, 0.5], [0.19, 0.35]]) d[round(t * sr)] += a; });
+
+  const lim = N(DynamicsCompressorNode, { threshold: -10, knee: 10, ratio: 6, attack: 0.003, release: 0.4 }, ac.destination);
+  const out = G(0, lim), wetIn = G(0.04, N(ConvolverNode, { buffer: ir }, G(0.5, out))), bus = G(1, out, wetIn);
+  // mesa echoes: a few late, dark, smeared reflections off the far walls, landing a little differently in each ear
+  const echoIR = new AudioBuffer({ length: round(sr * 3), numberOfChannels: 2, sampleRate: sr });
+  for (let c = 0; c < 2; c++) {
+    const d = echoIR.getChannelData(c);
+    for (const [t0, a] of [[0.42, 0.5], [0.77, 0.32], [1.18, 0.4], [1.63, 0.2], [2.21, 0.16]]) {
+      const s = round((t0 + rr(-0.03, 0.03)) * sr);
+      for (let i = 0, lp = 0, L = round(0.15 * sr); i < L; i++) { const x = i / sr; lp += (rnd() * 2 - 1 - lp) * 0.18; d[s + i] += lp * a * 0.09 * exp(-x * 28) * (1 - exp(-x * 500)); }
+    }
+  }
+  const echoIn = G(1, N(ConvolverNode, { buffer: echoIR, disableNormalization: true }, G(1, bus)));
+
+  // wind: a low bed, a mid whoosh and sand hiss, all rising with the gusts
+  const wLow = G(0.1, bus), wMid = G(0, bus), wHiss = G(0, bus), wMidF = BQ('bandpass', 420, 0.7, wMid);
+  src(brown, 1, BQ('lowpass', 190, 0.7, wLow)); src(brown, 0.71, wMidF); src(white, 1, BQ('highpass', 5200, 0.7, wHiss));
+  // wind through rock: narrow resonances that wander in pitch, placed at the arch and the slot mouth
+  const moan = [[PLACE.arch[0], 20, PLACE.arch[1], 310], [slotAt(0.02)[0], 12, slotAt(0.02)[1], 190]].map(([x, y, z, f]) => {
+    const g = G(0, pan([x, y, z], 14, 1, bus)), q = BQ('bandpass', f, 18, g); src(white, 0.8, q); osc('sine', 0.07 + f / 4000, G(f * 0.12, q.frequency)); return g;
+  });
+  // insect chorus bed: many unseen singers at their own rates, spread across the stereo field; and six placed singers
+  const chorus = G(0, bus);
+  for (let i = 0; i < 6; i++) src(i & 1 ? field : trill, rr(0.9, 1.15), BQ('lowpass', 5200, 0.5, G(i & 1 ? 0.5 : 0.75, N(StereoPannerNode, { pan: (i / 5 * 2 - 1) * 0.8 }, chorus))));
+  const NV = 6, cg = [], cp = [], cSpot = new Int32Array(NV).fill(-1), cHush = new Float32Array(NV), spotUsed = new Uint8Array(SPOTS.cricket.length);
+  for (let i = 0; i < NV; i++) { cp[i] = pan([0, -500, 0], 2.2, 1.3, bus); cg[i] = G(0, cp[i]); src([field, katy, field, trill, field, katy][i], rr(0.9, 1.1), cg[i]); }
+  // pooled voices: oscillator -> filter -> envelope -> air -> panner
+  // jit wanders the pitch by that many cents (slow drift plus a faster flutter); breath mixes in noise around bf
+  const harm = (...a) => ac.createPeriodicWave(new Float32Array(a.length + 1), new Float32Array([0, ...a]));
+  const voice = (wave, filt, f, Q, p, ref, jit, breath, bf) => {
+    const pn = pan(p, ref, 1, bus), g = G(0, pn), o = N(OscillatorNode, typeof wave == 'string' ? { type: wave, frequency: 300 } : { periodicWave: wave, frequency: 300 }, BQ(filt, f, Q, g));
+    if (jit) { src(wob, rr(0.5, 0.9), G(jit, o.detune)); src(wob, rr(5, 8), G(jit * 0.4, o.detune)); }
+    if (breath) src(white, rr(0.8, 1.2), BQ('bandpass', bf, 1, G(breath, g)));
+    return { o, g, pn };
+  };
+  // coyotes: five of them, each a near-pure tone (a recorded pack shows the octave about 10 dB down and little above it),
+  // held steady with only a slight wander, a little breath, a breathy click of its own, and a send to the mesa echoes
+  const cwav = harm(1, 0.3, 0.05, 0.012);
+  const coy = [[-270, 8, -110], [-310, 8, -50], [-225, 8, -190], [-292, 9, -150], [-248, 8, -78]].map((p) => {
+    const v = voice(cwav, 'lowpass', 3800, 0.5, p, 55, 6, 0.025, 1500 * rr(0.9, 1.1)), nb = G(0, v.pn);
+    src(white, rr(0.9, 1.1), BQ('bandpass', 2600, 0.7, nb)); v.nb = nb.gain; v.g.connect(G(0.06, echoIn)); return v;
+  });
+  // great horned owls: soft, almost pure hoots (a recording shows the octave 40 dB down) with a faint breath;
+  // the second one answers from farther off
+  const owlW = harm(1, 0.012, 0.005);
+  const owl = voice(owlW, 'lowpass', 700, 0.6, owlPos, 5, 6, 0.018, 380), owl2 = voice(owlW, 'lowpass', 820, 0.6, [-190, groundH(-190, 40) + 7, 40], 8, 6, 0.018, 440);
+  owl.g.connect(G(0.03, echoIn)); owl2.g.connect(G(0.05, echoIn));
+  const pw = voice(harm(1, 0.015, 0.004), 'lowpass', 4000, 0.5, [95, 6, 130], 22, 5, 0.008, 2500); pw.g.connect(G(0.04, echoIn));
+  // the windmill: a dry bearing squeals in stick-slip judders through the steel's resonances; the pump rod clanks and the tower rings
+  const slip = nbuf(3, (d, n) => { for (let s = 0; s < n;) { const L = round(sr / rr(28, 60)), a = rr(0.3, 1); for (let i = 0; i < L && s + i < n; i++) d[s + i] = a * exp(-i / L * 5); s += L; } });
+  const mP = pan([PLACE.mill[0], groundH(...PLACE.mill) + 9.3, PLACE.mill[1]], 6, 1, bus), mG = G(0, mP), mAM = G(0.3, mG), mO = osc('sawtooth', 600);
+  src(slip, 1, G(0.7, mAM.gain)); src(wob, 31, G(70, mO.detune)); src(wob, 9, G(25, mO.detune));
+  for (const [f, q, a] of [[1150, 7, 1], [2480, 10, 0.55], [3950, 14, 0.3]]) mO.connect(BQ('bandpass', f, q, G(a, mAM)));
+  const mK = G(0, mP); src(white, 1, BQ('bandpass', 1400, 0.8, mK)); src(brown, 1.3, BQ('lowpass', 350, 0.7, G(1.5, mK)));
+  const mR = [523, 1381, 2213, 3907, 5521].map((f) => { const g = G(0, mP); osc('sine', f * rr(0.995, 1.005), g); return g; });
+  // scurrying: crunching grit underfoot (a crisp layer and a duller one), brush rustle and a pebble ticking now and then
+  const grit = nbuf(3, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.08 ? (rnd() * 2 - 1) * rr(0.3, 1) : 0; });
+  const crk = nbuf(4, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.006 ? (rnd() * 2 - 1) * (rnd() < 0.1 ? 1 : 0.3) : 0; });
+  const scur = [0, 1].map(() => {
+    const p = pan([0, -500, 0], 2.5, 1, bus), f = G(0, p), r = G(0, p), k = G(0, p), ko = osc('sine', 3000, k);
+    src(grit, rr(0.9, 1.1), BQ('bandpass', 2600, 0.7, f)); src(grit, rr(0.45, 0.55), BQ('lowpass', 700, 0.7, G(0.9, f))); src(crk, rr(0.9, 1.1), BQ('highpass', 3000, 0.7, r));
+    return { p, f: f.gain, r: r.gain, k: k.gain, ko: ko.frequency };
+  });
+  // the rattlesnake: as recorded, a dense buzz about 54 times a second. each shake is a swell of hiss with a cluster of
+  // sharp ticks as the segments knock together, loudest at 6.5-8.5 kHz
+  const rattle = nbuf(4, (d, n) => {
+    for (let s = 0; s < n - 2000;) {
+      const L = round(sr / (54 * (1 + 0.025 * sin(TAU * s / n * 3)) * rr(0.97, 1.03))), A = rr(0.6, 1);
+      for (let i = 0; i < L; i++) { const x = i / L; d[s + i] += (rnd() * 2 - 1) * A * 0.35 * min(x / 0.08, 1) * (1 - 0.7 * x); }
+      for (let k = 0, m = 3 + floor(rnd() * 5); k < m; k++) {
+        const o = s + round((k ? rr(0.05, 0.7) : rr(0, 0.04)) * L), b = A * (k ? rr(0.25, 0.7) : 1), T = rr(0.0002, 0.0006) * sr;
+        for (let i = 0; i < 6 * T; i++) d[o + i] += (rnd() * 2 - 1) * b * exp(-i / T);
+      }
+      s += L;
+    }
+  });
+  const ratP = pan([0, -500, 0], 3, 1, bus), ratG = G(0, ratP), ratI = G(0.75, ratG);
+  const ratS = src(rattle, 1, BQ('highpass', 2600, 0.7, N(BiquadFilterNode, { type: 'peaking', frequency: 7500, Q: 1.1, gain: 7 }, BQ('lowpass', 12000, 0.7, ratI))));
+  src(wob, 0.7, G(0.25, ratI.gain));
+  // switch clicks and the camera shutter: short transients through small resonances, a motor whir, a faint room
+  const cO = G(1, out, wetIn), cN = G(0, cO), cB = G(0, cO), cP = G(0, cO), cW = G(0, cO), cWA = G(0.5, cW), cPo = osc('sine', 4300, cP);
+  src(white, 1, BQ('bandpass', 3800, 1.1, cN)); src(white, 0.9, BQ('bandpass', 950, 1.8, cB)); src(white, 1.1, BQ('bandpass', 2100, 2, cWA)); osc('square', 170, G(0.5, cWA.gain));
+  // ---- the scare score: two bowed string sections, a sub hit and a concert hall, outside the world's 3d space ----
+  // hall: a stereo impulse, early reflections then a 2.6 s tail that darkens as it decays
+  const hallIR = new AudioBuffer({ length: round(sr * 3.4), numberOfChannels: 2, sampleRate: sr });
+  for (let c = 0; c < 2; c++) {
+    const d = hallIR.getChannelData(c), n = d.length;
+    for (let i = 0, lp = 0; i < n; i++) { const t = i / sr, a = 0.2 + 0.72 * min(t / 2.5, 1); lp += (rnd() * 2 - 1 - lp) * (1 - a); d[i] = t < 0.022 ? 0 : lp * exp(-t * 2.6); }
+    for (let k = 0; k < 12; k++) d[round(rr(0.022, 0.095) * sr)] += rr(-0.5, 0.5);
+  }
+  const sc = G(0.8, out), hallOut = G(1, out); sc.connect(G(0.5, N(ConvolverNode, { buffer: hallIR }, hallOut)));
+  // bow tremolo: fast uneven strokes, 0 at full bite and down to -0.85 between strokes
+  const trm = nbuf(4, (d, n) => { for (let s = 0; s < n;) { const L = round(sr / rr(12, 17)), a = rr(0.7, 1); for (let i = 0; i < L && s + i < n; i++) d[s + i] = 0.15 + 0.85 * a * sin(PI * i / L) ** 0.6 - 1; s += L; } });
+  // a section: n players, each a sawtooth with its own tuning, vibrato, drift and stereo seat, through bow tremolo,
+  // the wood's resonances and a lowpass that follows bow pressure; rosin noise, pulsed by the string, rides on top
+  const section = (n, width, body, lv) => {
+    const bright = BQ('lowpass', 6000, 0.7, sc);
+    let x = bright; for (let i = body.length - 1; i >= 0; i--) x = N(BiquadFilterNode, { type: 'peaking', frequency: body[i][0], Q: body[i][1], gain: body[i][2] }, x);
+    const trem = G(1, x), tremD = G(0, trem.gain), o = [], g = []; src(trm, rr(0.95, 1.05), tremD);
+    for (let i = 0; i < n; i++) {
+      g[i] = G(0, N(StereoPannerNode, { pan: width * (i / (n - 1) * 2 - 1) }, trem)); o[i] = osc('sawtooth', 440, g[i]); o[i].detune.value = rr(-7, 7);
+      osc('sine', rr(5, 6.4), G(rr(9, 15), o[i].detune)); src(wob, rr(0.3, 0.8), G(8, o[i].detune));
+    }
+    const ng = G(0, x), ngA = G(0.6, ng); o[0].connect(G(0.4, ngA.gain)); src(white, rr(0.9, 1.1), BQ('highpass', 1800, 0.7, BQ('bandpass', 3500, 0.6, ngA)));
+    return { o, g, ng, bright, tremD, lv };
+  };
+  const hi = section(8, 0.7, [[290, 2.5, 6], [460, 2, 3], [1050, 1.5, 3], [2600, 1.2, 7], [4300, 2, 3]], 0.075);
+  const lo = section(6, 0.5, [[110, 2, 6], [210, 2, 5], [400, 1.5, 4], [1500, 1.2, 3]], 0.11);
+  // the riser's hiss swell and the sub, which rumbles under the riser and hits under the first stab; a thump of low noise with it
+  const swG = G(0, sc), swF = BQ('highpass', 400, 0.8, swG); src(white, 1, swF);
+  const subG = G(0, sc), subO = osc('sine', 40, subG), thG = G(0, sc); src(brown, 1, BQ('lowpass', 160, 0.7, thG));
+  const CL = [1, 1.0595, 1.4142];   // cluster: root, minor second, tritone
+  // the craft: a deep hum of beating partials through the hull that throbs slowly, a faint turbine whine and air turbulence
+  const uP = pan([0, -500, 0], 90, 1, bus), uG = G(0, uP), uTh = G(0.75, uG), uHum = BQ('lowpass', 420, 0.8, uTh), uW = G(0, uP), uR = G(0, uP), uRF = BQ('bandpass', 300, 0.9, uR);
+  osc('sine', 0.55, G(0.25, uTh.gain)); uG.connect(G(0.04, echoIn)); src(brown, 0.8, uRF);
+  const uO = [[46, 'sine', 1], [46.7, 'sine', 0.8], [92.3, 'sawtooth', 0.35], [138.9, 'triangle', 0.3], [185.1, 'sawtooth', 0.12]].map(([f, ty, a]) => { const o = osc(ty, f, G(a, uHum)); src(wob, rr(0.2, 0.4), G(6, o.detune)); return o; });
+  const uWo = [1210, 1216].map((f) => { const o = osc('sine', f, G(0.5, uW)); src(wob, rr(0.5, 1), G(15, o.detune)); return o; });
+  // the beam-out: glassy inharmonic partials that flicker and climb, an airy rising rush, and the clap of air filling the space it leaves
+  const bmP = pan([0, -500, 0], 4, 1, bus), bmG = G(0, bmP), bmN = G(0, bmP), bmNF = BQ('bandpass', 1000, 1.4, bmN), bmK = G(0, bmP), bmKo = osc('sine', 60, bmK);
+  src(white, 1, bmNF); src(brown, 1, BQ('lowpass', 260, 0.7, G(2, bmK))); bmG.connect(G(0.08, echoIn)); bmK.connect(G(0.1, echoIn));
+  const bmO = [];
+  for (let i = 0; i < 10; i++) {
+    const pg = G(0.5, bmG); src(wob, rr(4, 9), G(0.5, pg.gain));
+    bmO[i] = osc('sine', 520 * [1, 2.32, 4.25, 6.63, 9.38][i >> 1] * (i & 1 ? 1.004 : 1), G(0.3 / (1 + i / 2), pg));
+  }
+  let iScur = 0;
+
+  const L = ac.listener, hasL = !!L.positionX;
+  // air absorption: highs fade with distance from the listener
+  const airCut = (k) => max(900, 20000 * exp(-hypot(AP[k * 3] - F[CX], AP[k * 3 + 1] - F[CY], AP[k * 3 + 2] - F[CZ]) / 160));
+  const place = (lp, x, y, z, t) => {
+    const pn = lp.p, k = lp.ai; pn.positionX.setValueAtTime(x, t); pn.positionY.setValueAtTime(y, t); pn.positionZ.setValueAtTime(z, t);
+    AP[k * 3] = x; AP[k * 3 + 1] = y; AP[k * 3 + 2] = z; lp.frequency.cancelScheduledValues(t); lp.frequency.setValueAtTime(airCut(k), t);
+  };
+  // a struck transient: up in a millisecond, then an exponential decay with time constant tau
+  const hit = (p, t, a, tau) => { p.setValueAtTime(0, t); p.linearRampToValueAtTime(a, t + 0.001); p.setTargetAtTime(0, t + 0.001, tau); };
+  // a howl: a quick scoop up into a steady note that drifts a little flat, then falls away at the end. returns its end
+  const howl = (v, t, f, dur, vol) => {
+    const p = v.o.frequency, g = v.g.gain, sc = rr(0.04, 0.09);
+    p.cancelScheduledValues(t); g.cancelScheduledValues(t); v.o.detune.cancelScheduledValues(t); v.o.detune.setValueAtTime(0, t);
+    p.setValueAtTime(f * rr(0.72, 0.8), t); p.exponentialRampToValueAtTime(f, t + sc); p.exponentialRampToValueAtTime(f * rr(0.95, 0.98), t + dur - 0.12); p.exponentialRampToValueAtTime(f * 0.8, t + dur);
+    g.setValueAtTime(0, t); g.linearRampToValueAtTime(vol, t + sc); g.linearRampToValueAtTime(vol * rr(0.75, 0.95), t + dur * 0.6); g.linearRampToValueAtTime(vol * 0.7, t + dur - 0.12); g.linearRampToValueAtTime(0, t + dur);
+    return t + dur;
+  };
+  // the arch of a yip in cents below its peak: a rounded top with steep sides, ending a little higher than it started
+  const arch = new Float32Array(64);
+  for (let i = 0; i < 64; i++) { const x = i / 63; arch[i] = -(x < 0.5 ? 670 : 520) * (1 - sin(PI * x)); }
+  // yips: rounded arches, up about a fifth to the peak and back down in under a fifth of a second, loudest across the top,
+  // about four a second, most starting with a breathy click. returns the end
+  const yips = (v, t, n, f, vol) => {
+    const p = v.o.frequency, g = v.g.gain, dt = v.o.detune; p.cancelScheduledValues(t); g.cancelScheduledValues(t); dt.cancelScheduledValues(t);
+    for (let i = 0; i < n; i++) {
+      const d = rr(0.15, 0.19), a = vol * rr(0.65, 1);
+      p.setValueAtTime(f * rr(0.93, 1.07), t); dt.setValueCurveAtTime(arch, t, d);
+      g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + d * 0.3); g.linearRampToValueAtTime(a * 0.9, t + d * 0.7); g.linearRampToValueAtTime(0, t + d);
+      if (rnd() < 0.7) hit(v.nb, t + 0.01, 0.2 * a, 0.01);
+      t += rr(0.24, 0.3);
+    }
+    return t;
+  };
+  // a breaking warble: a high note chopped into short uneven dashes that wander in pitch. returns the end
+  const stutter = (v, t, n, f, vol) => {
+    const p = v.o.frequency, g = v.g.gain; p.cancelScheduledValues(t); g.cancelScheduledValues(t); v.o.detune.cancelScheduledValues(t); v.o.detune.setValueAtTime(0, t);
+    for (let i = 0; i < n; i++) {
+      const d = rr(0.04, 0.07), k = f * rr(0.9, 1.1), a = vol * rr(0.5, 1);
+      p.setValueAtTime(k, t); p.exponentialRampToValueAtTime(k * rr(0.95, 1.05), t + d);
+      g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.008); g.setValueAtTime(a, t + d - 0.01); g.linearRampToValueAtTime(0, t + d);
+      t += d + rr(0.015, 0.035);
+    }
+    return t;
+  };
+  // a short hoot: arches up about 6% and falls back below where it began
+  const hootArc = (p, g, t, f, d, a) => {
+    p.setValueAtTime(f * rr(0.92, 0.97), t); p.exponentialRampToValueAtTime(f * rr(1.04, 1.07), t + d * 0.4); p.exponentialRampToValueAtTime(f * rr(0.9, 0.95), t + d);
+    g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + d * 0.35); g.linearRampToValueAtTime(a * 0.75, t + d * 0.8); g.linearRampToValueAtTime(0, t + d);
+    return t + d;
+  };
+  // a long hoot: slides up into the note, holds it, swells early, then sags in pitch and level
+  const hootLong = (p, g, t, f, d, a) => {
+    p.setValueAtTime(f * 0.92, t); p.exponentialRampToValueAtTime(f, t + 0.06); p.exponentialRampToValueAtTime(f * 0.985, t + d - 0.07); p.exponentialRampToValueAtTime(f * 0.92, t + d);
+    g.setValueAtTime(0, t); g.linearRampToValueAtTime(a * 0.8, t + 0.04); g.linearRampToValueAtTime(a, t + d * 0.4); g.linearRampToValueAtTime(a * 0.35, t + d - 0.03); g.linearRampToValueAtTime(0, t + d);
+    return t + d;
+  };
+  // the owl's phrase as recorded: hoo, hoo-hoo-o-o (a quavering note, about 11 wobbles a second), hooo, hooo. returns its end
+  const owlCall = (v, t, f, vol) => {
+    const p = v.o.frequency, g = v.g.gain; p.cancelScheduledValues(t); g.cancelScheduledValues(t);
+    t = hootArc(p, g, t, f, 0.12 * rr(0.9, 1.1), 0.85 * vol) + rr(0.22, 0.3);
+    t = hootArc(p, g, t, f, 0.09 * rr(0.9, 1.1), 0.9 * vol) + rr(0.03, 0.05);
+    const nq = 3 + (rnd() < 0.5 ? 1 : 0), q = rr(0.085, 0.095), a = 0.9 * vol;
+    g.setValueAtTime(0, t); p.setValueAtTime(f * 0.96, t);
+    for (let k = 0; k < nq; k++) {
+      const u = t + k * q, ak = a * (1 - 0.45 * k / nq);
+      p.exponentialRampToValueAtTime(f * rr(1.03, 1.05), u + q * 0.5); p.exponentialRampToValueAtTime(f * rr(0.98, 1), u + q);
+      g.linearRampToValueAtTime(ak, u + q * 0.45); g.linearRampToValueAtTime(ak * 0.25, u + q);
+    }
+    t += nq * q; g.linearRampToValueAtTime(0, t + 0.03); p.exponentialRampToValueAtTime(f * 0.88, t + 0.03);
+    t = hootLong(p, g, t + rr(0.55, 0.7), f, 0.4 * rr(0.9, 1.1), vol);
+    return hootLong(p, g, t + rr(0.32, 0.42), f, 0.25 * rr(0.9, 1.1), 0.85 * vol);
+  };
+  // one turn of the windmill: the bearing squeals, and half a turn later the pump rod usually clanks and the steel rings
+  const creak = (t, k, turn) => {
+    const f = mO.frequency, g = mG.gain, d = rr(0.3, 0.6), f0 = rr(560, 640), a = 0.25 * k;
+    f.cancelScheduledValues(t); f.setValueAtTime(f0, t); f.exponentialRampToValueAtTime(f0 * rr(1.2, 1.4), t + d * 0.6); f.exponentialRampToValueAtTime(f0 * rr(1, 1.15), t + d);
+    g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.04); g.linearRampToValueAtTime(a * 0.8, t + d * 0.8); g.linearRampToValueAtTime(0, t + d);
+    if (rnd() < 0.7) { const tk = t + turn * 0.5; hit(mK.gain, tk, 0.5 * k, 0.02); for (let i = 0; i < mR.length; i++) hit(mR[i].gain, tk + 0.002, 0.05 * k / (1 + i * 0.5), rr(0.25, 0.6) / (1 + i * 0.3)); }
+  };
+  let tOwl = 5, tCoy = 13, tPw = 22, tMill = 2, tRat = 0, ratOn = 0, ratU = 0, canyon = 0, veg = 0, last = -1;
+  out.gain.setTargetAtTime(muted ? 0 : VOL, 0, 0.8);
+
+  return {
+    out,
+    // a critter bolts: galloping pairs of footfalls that fade as it runs off a few metres, brush rustling around the bigger ones
+    scurry(x, y, z, big, t) {
+      const v = scur[iScur ^= 1], a = rnd() * TAU, run = big ? 3 : 1.8, n = big ? 7 : 5, A = big ? 0.5 : 0.32, pn = v.p.p;
+      place(v.p, x, y + 0.1, z, t); v.f.cancelScheduledValues(t); v.k.cancelScheduledValues(t); v.r.cancelScheduledValues(t);
+      let tt = t;
+      for (let i = 0; i < n; i++) {
+        const fade = 1 - i / n * 0.6;
+        for (let k = 0; k < 2; k++) {
+          hit(v.f, tt, A * fade * rr(0.6, 1), rr(0.006, 0.012));
+          if (rnd() < 0.25) { v.ko.setValueAtTime(rr(2800, 5200), tt + 0.004); hit(v.k, tt + 0.004, 0.06 * fade, 0.012); }
+          tt += rr(0.018, 0.03);
+        }
+        tt += rr(0.05, 0.09);
+      }
+      pn.positionX.linearRampToValueAtTime(x + sin(a) * run, tt); pn.positionZ.linearRampToValueAtTime(z + cos(a) * run, tt);
+      if (big) { v.r.setValueAtTime(0, t); v.r.linearRampToValueAtTime(0.25, t + 0.05); v.r.setValueAtTime(0.25, tt - 0.1); v.r.linearRampToValueAtTime(0, tt + 0.15); }
+    },
+    // the build before the visitor: both sections slide up in a trembling cluster over a swelling hiss and rumble, cut dead at c;
+    // the hall tail and the world drop out, and the stabs land at t + RISE. returns that time
+    riser(t) {
+      const c = t + 3.5, T = t + RISE;
+      for (let s = 0; s < 2; s++) {
+        const S = s ? lo : hi;
+        for (let i = 0; i < S.o.length; i++) {
+          const f = S.o[i].frequency, g = S.g[i].gain, b = (s ? 98 : 392) * CL[i % 3];
+          f.cancelScheduledValues(t); f.setValueAtTime(b, t); f.exponentialRampToValueAtTime(b * (s ? 3 : 2.5), c);
+          g.cancelScheduledValues(t); g.setValueAtTime(0.0001, t); g.exponentialRampToValueAtTime(S.lv * 0.8, c - 0.01); g.linearRampToValueAtTime(0, c + 0.006);
+        }
+        const d = S.tremD.gain, br = S.bright.frequency, n = S.ng.gain;
+        d.cancelScheduledValues(t); d.setValueAtTime(0.85, t); d.setValueAtTime(0, c + 0.05);
+        br.cancelScheduledValues(t); br.setValueAtTime(900, t); br.exponentialRampToValueAtTime(s ? 4000 : 11000, c);
+        n.cancelScheduledValues(t); n.setValueAtTime(0.0001, t); n.exponentialRampToValueAtTime(0.15, c - 0.01); n.linearRampToValueAtTime(0, c + 0.006);
+      }
+      const w = swG.gain, wf = swF.frequency, sg = subG.gain, sf = subO.frequency, h = hallOut.gain, B = bus.gain;
+      w.cancelScheduledValues(t); w.setValueAtTime(0.0001, t); w.exponentialRampToValueAtTime(0.22, c - 0.01); w.linearRampToValueAtTime(0, c + 0.006);
+      wf.cancelScheduledValues(t); wf.setValueAtTime(300, t); wf.exponentialRampToValueAtTime(7000, c);
+      sg.cancelScheduledValues(t); sg.setValueAtTime(0.0001, t); sg.exponentialRampToValueAtTime(0.45, c - 0.01); sg.linearRampToValueAtTime(0, c + 0.008);
+      sf.cancelScheduledValues(t); sf.setValueAtTime(28, t); sf.exponentialRampToValueAtTime(52, c);
+      h.cancelScheduledValues(t); h.setValueAtTime(1, c); h.linearRampToValueAtTime(0, c + 0.05); h.setValueAtTime(0, T - 0.02); h.linearRampToValueAtTime(1, T);
+      B.cancelScheduledValues(t); B.setValueAtTime(1, t); B.linearRampToValueAtTime(0.45, c); B.linearRampToValueAtTime(0.02, c + 0.04); B.setValueAtTime(0.02, T + 0.4); B.linearRampToValueAtTime(1, T + 5);
+      this.stab(T, 3); return T;
+    },
+    // n shrieking stabs of a dissonant pair from the high strings, with the low strings, a sub hit and a thump under the first.
+    // one stab (the tall one) is held longer and trembles as it dies
+    stab(T, n) {
+      const len = n > 1 ? 0.26 : 0.9;
+      for (let i = 0; i < hi.o.length; i++) {
+        const f = hi.o[i].frequency, g = hi.g[i].gain, fn = 1245 * (i & 1 ? 1.0595 : 1), off = rr(0, 0.018);
+        f.cancelScheduledValues(T); g.cancelScheduledValues(T);
+        for (let k = 0; k < n; k++) {
+          const ts = T + k * 0.43 + off, a = hi.lv * rr(0.85, 1);
+          f.setValueAtTime(fn * 0.98, ts); f.exponentialRampToValueAtTime(fn, ts + 0.04); f.setValueAtTime(fn, ts + len); f.exponentialRampToValueAtTime(fn * 0.9, ts + len + 0.1);
+          g.setValueAtTime(0, ts); g.linearRampToValueAtTime(a, ts + 0.008); g.linearRampToValueAtTime(a * 0.6, ts + 0.09); g.linearRampToValueAtTime(a * 0.5, ts + len); g.linearRampToValueAtTime(0, ts + len + 0.1);
+        }
+      }
+      const ng = hi.ng.gain, br = hi.bright.frequency, d = hi.tremD.gain;
+      ng.cancelScheduledValues(T); br.cancelScheduledValues(T); d.cancelScheduledValues(T); d.setValueAtTime(0, T);
+      if (n < 2) { d.setValueAtTime(0, T + 0.25); d.linearRampToValueAtTime(0.6, T + 0.5); }
+      for (let k = 0; k < n; k++) {
+        const ts = T + k * 0.43;
+        ng.setValueAtTime(0, ts); ng.linearRampToValueAtTime(0.55, ts + 0.005); ng.linearRampToValueAtTime(0.15, ts + 0.06); ng.linearRampToValueAtTime(0.08, ts + len); ng.linearRampToValueAtTime(0, ts + len + 0.1);
+        br.setValueAtTime(13000, ts); br.exponentialRampToValueAtTime(7000, ts + len);
+      }
+      const e = n > 1 ? 1.8 : 2.4;
+      for (let i = 0; i < lo.o.length; i++) {
+        const f = lo.o[i].frequency, g = lo.g[i].gain, fn = 73.4 * (i % 3 == 2 ? 0.7071 : CL[i % 3]), ts = T + rr(0, 0.015);
+        f.cancelScheduledValues(T); f.setValueAtTime(fn * 0.97, ts); f.exponentialRampToValueAtTime(fn, ts + 0.05);
+        g.cancelScheduledValues(T); g.setValueAtTime(0, ts); g.linearRampToValueAtTime(lo.lv, ts + 0.012); g.linearRampToValueAtTime(lo.lv * 0.4, ts + 0.3); g.linearRampToValueAtTime(lo.lv * 0.25, ts + 1); g.linearRampToValueAtTime(0, T + e);
+      }
+      const ln = lo.ng.gain, lb = lo.bright.frequency, ld = lo.tremD.gain, sg = subG.gain, sf = subO.frequency, th = thG.gain;
+      ld.cancelScheduledValues(T); ld.setValueAtTime(0, T);
+      ln.cancelScheduledValues(T); ln.setValueAtTime(0, T); ln.linearRampToValueAtTime(0.4, T + 0.006); ln.linearRampToValueAtTime(0, T + 0.25);
+      lb.cancelScheduledValues(T); lb.setValueAtTime(5000, T); lb.exponentialRampToValueAtTime(700, T + 1.5);
+      sf.cancelScheduledValues(T); sf.setValueAtTime(90, T); sf.exponentialRampToValueAtTime(34, T + 0.6);
+      sg.cancelScheduledValues(T); sg.setValueAtTime(0, T); sg.linearRampToValueAtTime(0.6, T + 0.006); sg.linearRampToValueAtTime(0.2, T + 0.4); sg.linearRampToValueAtTime(0, T + 1.4);
+      th.cancelScheduledValues(T); th.setValueAtTime(0, T); th.linearRampToValueAtTime(0.6, T + 0.004); th.linearRampToValueAtTime(0, T + 0.25);
+    },
+    sting(t, k) { this.stab(t, k ? 1 : 3); },
+    // the craft hums for nine seconds, then spools up and tears away: the whine climbs, air rushes, and the hum drops as it recedes
+    ufo(t, x, y, z) {
+      place(uP, x, y, z, t);
+      const g = uG.gain, w = uW.gain, r = uR.gain, rf = uRF.frequency, T = t + 9, E = T + 1.5, pn = uP.p;
+      g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(0.35, t + 2.5); g.setValueAtTime(0.35, T); g.linearRampToValueAtTime(0.5, T + 0.3); g.linearRampToValueAtTime(0, E + 0.5);
+      w.cancelScheduledValues(t); w.setValueAtTime(0, t); w.linearRampToValueAtTime(0.05, t + 3); w.setValueAtTime(0.05, T); w.linearRampToValueAtTime(0.12, T + 0.4); w.linearRampToValueAtTime(0, E);
+      r.cancelScheduledValues(t); r.setValueAtTime(0, t); r.linearRampToValueAtTime(0.03, t + 2); r.setValueAtTime(0.03, T); r.linearRampToValueAtTime(0.5, T + 0.35); r.linearRampToValueAtTime(0, E + 0.3);
+      rf.cancelScheduledValues(t); rf.setValueAtTime(300, t); rf.setValueAtTime(300, T); rf.exponentialRampToValueAtTime(1800, T + 0.3); rf.exponentialRampToValueAtTime(250, E);
+      for (let i = 0; i < uO.length; i++) { const d = uO[i].detune; d.cancelScheduledValues(t); d.setValueAtTime(0, t); d.setValueAtTime(0, T + 0.3); d.linearRampToValueAtTime(-600, E); }
+      for (let i = 0; i < uWo.length; i++) { const f = uWo[i].frequency, b = i ? 1216 : 1210; f.cancelScheduledValues(t); f.setValueAtTime(b, t); f.setValueAtTime(b, T); f.exponentialRampToValueAtTime(b * 1.9, T + 0.6); f.exponentialRampToValueAtTime(b * 1.25, E); }
+      pn.positionX.setValueAtTime(x, T); pn.positionY.setValueAtTime(y, T); pn.positionZ.setValueAtTime(z, T);
+      // the flight path speeds up with the square of time, as the visuals do
+      for (let k = 1; k <= 3; k++) { const s = k * k * 0.25, tk = T + k * 0.5; pn.positionX.linearRampToValueAtTime(x + 420 * s, tk); pn.positionY.linearRampToValueAtTime(y + 160 * s, tk); pn.positionZ.linearRampToValueAtTime(z - 300 * s, tk); }
+    },
+    // the beam-out: the partials climb and flicker, the rush rises through the spectrum, and air claps in as the body goes
+    beam(t, x, y, z) {
+      place(bmP, x, y, z, t);
+      for (let i = 0; i < bmO.length; i++) { const d = bmO[i].detune; d.cancelScheduledValues(t); d.setValueAtTime(-300, t); d.linearRampToValueAtTime(700, t + 1.9); }
+      const g = bmG.gain, h = bmN.gain, hf = bmNF.frequency, k = bmK.gain, kf = bmKo.frequency, tc = t + 1.75;
+      g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(0.16, t + 0.4); g.setValueAtTime(0.16, t + 1.3); g.linearRampToValueAtTime(0, tc + 0.05);
+      h.cancelScheduledValues(t); h.setValueAtTime(0, t); h.linearRampToValueAtTime(0.12, t + 0.5); h.linearRampToValueAtTime(0.18, tc - 0.1); h.linearRampToValueAtTime(0, tc + 0.02);
+      hf.cancelScheduledValues(t); hf.setValueAtTime(600, t); hf.exponentialRampToValueAtTime(9000, tc);
+      k.cancelScheduledValues(t); hit(k, tc, 0.6, 0.08); kf.cancelScheduledValues(t); kf.setValueAtTime(80, tc); kf.exponentialRampToValueAtTime(38, tc + 0.3);
+    },
+    // n = 1: a tactile switch, press then latch. n = 2: the shutter: mirror up with a thump, two curtains, mirror back, the motor recocks
+    click(t, n) {
+      const N_ = cN.gain, B = cB.gain, P = cP.gain, W = cW.gain; N_.cancelScheduledValues(t); B.cancelScheduledValues(t); P.cancelScheduledValues(t); W.cancelScheduledValues(t);
+      if (n < 2) {
+        hit(N_, t, 0.25, 0.0025); hit(B, t, 0.15, 0.006); cPo.frequency.setValueAtTime(rr(4000, 4600), t); hit(P, t, 0.05, 0.004);
+        hit(N_, t + 0.009, 0.18, 0.002); hit(B, t + 0.009, 0.1, 0.005);
+      } else {
+        hit(B, t, 0.35, 0.012); hit(N_, t + 0.002, 0.3, 0.004); hit(N_, t + 0.014, 0.22, 0.002); hit(N_, t + 0.024, 0.2, 0.002);
+        hit(B, t + 0.09, 0.28, 0.01); hit(N_, t + 0.091, 0.25, 0.003); cPo.frequency.setValueAtTime(3100, t + 0.09); hit(P, t + 0.091, 0.04, 0.01);
+        W.setValueAtTime(0, t + 0.11); W.linearRampToValueAtTime(0.06, t + 0.13); W.setValueAtTime(0.06, t + 0.22); W.linearRampToValueAtTime(0, t + 0.26);
+      }
+    },
+    // a coyote pack: the lead yips and then holds a note; the rest come in over each other with held notes at their own pitches,
+    // runs of yips and breaking warbles, and the lead ends on more yips. returns the end
+    pack(t) {
+      const n = 3 + floor(rnd() * 3), lead = floor(rnd() * n);
+      let end = yips(coy[lead], t, 3 + floor(rnd() * 4), rr(880, 980), 0.6);
+      end = howl(coy[lead], end + rr(0.05, 0.2), rr(680, 760), rr(1.4, 2), 0.5);
+      end = max(end, yips(coy[lead], end + rr(0.2, 0.5), 4 + floor(rnd() * 5), rr(880, 980), 0.45));
+      for (let k = 0; k < n; k++) {
+        if (k == lead) continue;
+        let a = t + rr(0.3, 1.8);
+        for (let r = 0, m = 2 + floor(rnd() * 3); r < m; r++) {
+          const c = rnd();
+          a = (c < 0.45 ? yips(coy[k], a, 4 + floor(rnd() * 6), rr(850, 1000), 0.42) : c < 0.8 ? howl(coy[k], a, rr(580, 1080), rr(0.9, 1.8), 0.4) : stutter(coy[k], a, 6 + floor(rnd() * 8), rr(950, 1350), 0.3)) + rr(0.05, 0.35);
+        }
+        end = max(end, a);
+      }
+      return end;
+    },
+    // the owl calls, and its mate, higher, usually answers. returns the end
+    owls(t) { const e = owlCall(owl, t, 312 * rr(0.97, 1.03), 1); return rnd() < 0.75 ? owlCall(owl2, e + rr(0.6, 2), 372 * rr(0.97, 1.03), 0.9) : e; },
+    // common poorwill, as recorded: one unbroken whistle, poor- gliding down and fading, then a quick upslur into -will,
+    // and on most calls a quiet low -ip hooking up. about one call every 1.5 s. returns the end
+    poorwill(t) {
+      const p = pw.o.frequency, g = pw.g.gain; let tt = t;
+      for (let i = 0, n = 6 + floor(rnd() * 7); i < n; i++) {
+        const s = rr(0.98, 1.02), a = 0.5 * rr(0.85, 1), w = rr(0.95, 1.05);
+        p.cancelScheduledValues(tt); g.cancelScheduledValues(tt);
+        p.setValueAtTime(1400 * s, tt); p.linearRampToValueAtTime(1465 * s, tt + 0.06); p.setValueAtTime(1465 * s, tt + 0.11 * w); p.exponentialRampToValueAtTime(1280 * s, tt + 0.27 * w);
+        p.exponentialRampToValueAtTime(1680 * s * rr(0.98, 1.02), tt + 0.31 * w); p.exponentialRampToValueAtTime(1560 * s, tt + 0.34 * w); p.linearRampToValueAtTime(1540 * s, tt + 0.39 * w);
+        g.setValueAtTime(0, tt); g.linearRampToValueAtTime(a, tt + 0.012); g.linearRampToValueAtTime(a * 0.95, tt + 0.11 * w); g.linearRampToValueAtTime(a * 0.1, tt + 0.27 * w);
+        g.linearRampToValueAtTime(a * 1.1, tt + 0.3 * w); g.linearRampToValueAtTime(a * 0.8, tt + 0.37 * w); g.linearRampToValueAtTime(0, tt + 0.39 * w);
+        if (rnd() < 0.85) { const u = tt + 0.45 * w; p.setValueAtTime(800 * s, u); p.exponentialRampToValueAtTime(1330 * s, u + 0.035); g.setValueAtTime(0, u); g.linearRampToValueAtTime(a * 0.12, u + 0.015); g.linearRampToValueAtTime(0, u + 0.05); }
+        tt += rnd() < 0.7 ? rr(1.35, 1.65) : rr(0.95, 1.2);
+      }
+      return tt;
+    },
+    // stops the timed calls, for the effects render
+    hold() { tOwl = tCoy = tPw = 1e9; },
+    // called ten times a second with the audio clock; reads the camera from F
+    tick(now) {
+      const t = now + 0.08, dt = last < 0 ? 0.1 : now - last; last = now; if (dt <= 0) return;
+      if (beamQ[3]) { beamQ[3] = 0; this.beam(t, beamQ[0], beamQ[1], beamQ[2]); }
+      if (scareQ[0]) { scareQ[0] = 0; scareQ[1] = this.riser(t); }
+      const cx = F[CX], cy = F[CY], cz = F[CZ], cp_ = cos(F[PIT]), fx = -sin(F[YAW]) * cp_, fy = sin(F[PIT]), fz = -cos(F[YAW]) * cp_;
+      if (hasL) {
+        L.positionX.setTargetAtTime(cx, t, 0.04); L.positionY.setTargetAtTime(cy, t, 0.04); L.positionZ.setTargetAtTime(cz, t, 0.04);
+        L.forwardX.setTargetAtTime(fx, t, 0.04); L.forwardY.setTargetAtTime(fy, t, 0.04); L.forwardZ.setTargetAtTime(fz, t, 0.04);
+      } else { L.setPosition(cx, cy, cz); L.setOrientation(fx, fy, fz, 0, 1, 0); }
+      for (let k = 0; k < airF.length; k++) airF[k].frequency.setTargetAtTime(airCut(k), t, 0.15);
+      const gust = F[GUST], gh = groundH(cx, cz), inSlot = maskAt(cx, cz, 3) > 0.3 && cy < gh + 14 ? 1 : 0;
+      canyon += (inSlot - canyon) * min(1, dt * 0.6); veg += (maskAt(cx, cz, 2) - veg) * min(1, dt * 0.7);
+      const open = 1 - 0.7 * canyon, high = clamp((cy - gh) / 60, 0, 1);
+      wLow.gain.setTargetAtTime((0.07 + 0.3 * gust) * open + 0.1 * high, t, 0.4);
+      wMid.gain.setTargetAtTime((0.015 + 0.2 * gust * gust) * open + 0.05 * high, t, 0.4); wMidF.frequency.setTargetAtTime(330 + 500 * gust, t, 0.5);
+      wHiss.gain.setTargetAtTime(0.03 * gust * gust * gust * open * (1 - high), t, 0.3);
+      moan[0].gain.setTargetAtTime(0.5 * gust, t, 0.6); moan[1].gain.setTargetAtTime(0.25 + 0.7 * gust, t, 0.6);
+      wetIn.gain.setTargetAtTime(0.05 + 0.83 * canyon, t, 0.4);
+      chorus.gain.setTargetAtTime((0.012 + 0.03 * veg) * open * (1 - 0.8 * high), t, 1);
+      // the six nearest singing spots get a voice; a singer hushes when you come close and starts again later
+      for (let v = 0; v < NV; v++) {
+        let s = cSpot[v], d = s < 0 ? 1e9 : hypot(SPOTS.cricket[s][0] - cx, SPOTS.cricket[s][2] - cz);
+        if (d > 75) {
+          if (s >= 0) spotUsed[s] = 0; s = -1; let best = 70;
+          for (let k = 0; k < SPOTS.cricket.length; k++) { const q = hypot(SPOTS.cricket[k][0] - cx, SPOTS.cricket[k][2] - cz); if (!spotUsed[k] && q < best) { best = q; s = k; } }
+          cSpot[v] = s; if (s >= 0) { spotUsed[s] = 1; place(cp[v], SPOTS.cricket[s][0], SPOTS.cricket[s][1], SPOTS.cricket[s][2], t); d = best; }
+        }
+        if (d < 7) cHush[v] = now + rr(4, 9);
+        const on = s >= 0 && now > cHush[v];
+        cg[v].gain.setTargetAtTime(on ? 0.4 : 0, t, on ? 2 : 0.15);
+      }
+      if (t > tOwl) tOwl = this.owls(t) + rr(14, 30);
+      if (t > tCoy) tCoy = this.pack(t) + rr(40, 95);
+      if (t > tPw) tPw = this.poorwill(t) + rr(22, 50);
+      if (t > tMill) {  // the windmill creaks once a turn when the wind is up
+        const turn = TAU / (0.25 + 2.6 * gust) * rr(0.9, 1.1); if (gust > 0.25) creak(t, gust, turn);
+        tMill = t + turn;
+      }
+      // a rattlesnake warns when you pass low over its rock
+      let near = -1; for (let k = 0; k < SPOTS.rattle.length; k++) { const p = SPOTS.rattle[k]; if (hypot(p[0] - cx, p[1] - cy, p[2] - cz) < 9) near = k; }
+      // it starts with a few hesitant bursts, settles into a steady buzz that slowly grows, and ends in sputters
+      const rg = ratG.gain;
+      if (near >= 0 && !ratOn && now > tRat) {
+        ratOn = 1; tRat = now + 6; const p = SPOTS.rattle[near]; place(ratP, p[0], p[1], p[2], t); ratS.playbackRate.setValueAtTime(rr(0.95, 1.05), t);
+        rg.cancelScheduledValues(t); rg.setValueAtTime(0, t); let u = t;
+        for (let k = 0, m = 2 + floor(rnd() * 3); k < m; k++) { const d = rr(0.04, 0.12), a = 0.3 * rr(0.25, 0.7); rg.linearRampToValueAtTime(a, u + 0.006); rg.setValueAtTime(a, u + d); rg.linearRampToValueAtTime(0, u + d + 0.008); u += d + rr(0.07, 0.2); rg.setValueAtTime(0, u); }
+        ratU = u; rg.linearRampToValueAtTime(0.24, u + 0.03); rg.linearRampToValueAtTime(0.36, u + 3);
+      } else if (ratOn && (near < 0 || now > tRat)) {
+        ratOn = 0; tRat = now + 20; let u = max(t, ratU + 0.04); const a0 = 0.24 + 0.12 * clamp((u - ratU - 0.03) / 2.97, 0, 1);
+        rg.cancelScheduledValues(u); rg.setValueAtTime(a0, u); u += rr(0.2, 0.6);
+        for (let k = 0, m = 4 + floor(rnd() * 4); k < m; k++) { const d = rr(0.04, 0.1), a = a0 * (1 - 0.7 * k / m) * rr(0.6, 1); rg.linearRampToValueAtTime(a, u); rg.setValueAtTime(a, u + d); rg.linearRampToValueAtTime(0, u + d + 0.008); u += d + rr(0.06, 0.12) * (1 + k * 0.3); rg.setValueAtTime(0, u - 0.006); }
+      }
+    },
+  };
+}
+const startAudio = () => {
+  if (!AC) {
+    try { AC = new AudioContext({ latencyHint: 'playback' }); SND = mkSound(AC); } catch (e) { console.warn(e); return; }
+    setInterval(() => { if (AC.state === 'running') SND.tick(AC.currentTime); }, 100);
+    scurry = (x, y, z, big) => { if (AC.state === 'running') SND.scurry(x, y, z, big, AC.currentTime + 0.03); };
+    sting = (k) => { if (AC.state === 'running') SND.sting(AC.currentTime + 0.02, k); };
+    ufoSound = (x, y, z) => { if (AC.state === 'running') SND.ufo(AC.currentTime + 0.05, x, y, z); };
+    // seconds until the stabs are heard, counting output latency; below -1e8 without running sound, so the visitor keeps its own time
+    scare = () => { scareQ[0] = 1; scareQ[1] = 1e9; };
+    scareIn = () => AC.state === 'running' ? scareQ[1] - AC.currentTime - (AC.outputLatency || AC.baseLatency || 0) : -1e9;
+    beamSound = (x, y, z) => { beamQ[0] = x; beamQ[1] = y; beamQ[2] = z; beamQ[3] = 1; };
+  }
+  AC.resume();
+};
+// silent while muted, paused in the menu or in a hidden tab; tc is the fade time constant
+const setVol = (tc) => { if (SND) SND.out.gain.setTargetAtTime(muted || menu || document.hidden ? 0 : VOL, AC.currentTime, tc); };
+document.addEventListener('visibilitychange', () => setVol(document.hidden ? 0.08 : 0.4));
+const toggleMute = () => { muted = !muted; setVol(0.1); tip(muted ? 'Sound off' : 'Sound on'); };
+const clickSound = () => { if (SND && AC.state === 'running') SND.click(AC.currentTime + 0.01, 1); };
+const shutterSound = () => { if (SND && AC.state === 'running') SND.click(AC.currentTime + 0.01, 2); };

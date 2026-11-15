@@ -1,0 +1,449 @@
+// ============================================================================
+// procedural content, built once at load: meshes first, then where everything stands
+// ============================================================================
+// materials (the fragment shader switches on these)
+const M_ROCK = 0, M_BARK = 1, M_SPIKE = 2, M_SAGE = 3, M_CREO = 4, M_CHOLLA = 5, M_GRASS = 6, M_WOOD = 7, M_RUST = 8, M_STEEL = 9, M_PLANK = 10,
+  M_WATER = 11, M_FUR = 12, M_FEATHER = 13, M_CHITIN = 14, M_PANEL = 15, M_TIRE = 16, M_ALIEN = 17, M_SHADE = 18, M_UFO = 19;
+const rockAux = () => [M_ROCK, 0, 0];
+const rdir = (up = 0.2, spread = 1) => norm3([rr(-1, 1) * spread, up + rnd() * (1 - up), rr(-1, 1) * spread]);
+
+// eroded sandstone: lumps plus beds that stand proud or weather back
+const erode = (x, y, z, amp, f, bed) => amp * (fbm3(x * f, y * f * 1.6, z * f, 4) - 0.5) + bed * (vnoise(7.3, y * 1.9 / (amp + 0.2), 3.1) - 0.5) + bed * 0.5 * (vnoise(1.3, y * 5.3 / (amp + 0.2), 9.1) - 0.5);
+
+function buildRocks() {
+  // the great arch: a chain of fat capsules; you look through it along z
+  beginMesh();
+  { const P = [[-19, -4, 6.5], [-18.5, 14, 5.2], [-16, 27, 4.6], [-9, 36.5, 4.2], [1, 39.5, 4], [10, 36, 4.3], [16.5, 26, 4.8], [19, 13, 5.4], [20.5, -4, 7]];
+    nets((x, y, z) => {
+      let d = 1e9; const zz = z * 1.25;
+      for (let i = 0; i < P.length - 1; i++) d = smin(d, sdCap(x, y, zz, P[i][0], P[i][1], 0, P[i + 1][0], P[i + 1][1], 0, P[i][2], P[i + 1][2]), 2.5);
+      return d - erode(x, y, z, 2.2, 0.16, 1.1);
+    }, [-30, -4, -9, 31, 47, 9], [88, 74, 27], rockAux); }
+  endMesh('arch');
+  // a fin of rock with a window through it
+  beginMesh();
+  nets((x, y, z) => {
+    const fin = sdBox(x, y - 9, z, 21 - y * 0.25, 13, 3.4 - y * 0.06, 3), hole = sdEll(x - 2, y - 9, z, 9.5, 6.5, 9);
+    return max(fin, -hole) - erode(x, y, z, 1.6, 0.2, 0.9);
+  }, [-25, -4, -6, 25, 24, 6], [84, 48, 21], rockAux);
+  endMesh('window');
+  // hoodoos: a soft column under a hard cap
+  for (let v = 0; v < 8; v++) {
+    const k1 = rr(0.5, 1.5), k2 = rr(0, 6), k3 = rr(0, 6), H = rr(5.5, 10), cap = H - rr(1.2, 2), capA = v % 3 ? rr(0.5, 1.3) : 0, lx = rr(-0.9, 0.9), lz = rr(-0.9, 0.9), a2 = rr(0, 6), a3 = rr(0, 6), fat = rr(0.8, 1.25), o = v * 17;
+    beginMesh();
+    nets((x, y, z) => {
+      const t = y / H, cx = lx * t * t + 0.25 * sin(y * 0.9 + k3), cz = lz * t * t + 0.25 * cos(y * 0.7 + k2), th = atan2(z - cz, x - cx);
+      let r = fat * (1.75 - 1.05 * t) + 0.17 * sin(y * k1 * 1.3 + k2) + 0.07 * sin(y * 3.9 + k3) - 0.4 * capA * exp(-(((y - cap + 1.3) / 0.7) ** 2));
+      r *= 1 + 0.2 * sin(2 * th + a2 + y * 0.3) + 0.12 * sin(3 * th + a3);
+      let d = max((hypot(x - cx, z - cz) - max(r, 0.3)) * 0.7, y - (capA ? cap + 0.1 : H) + 0.5 * sin(th * 2 + a3), -y - 1.5);
+      if (capA) d = smin(d, sdBox(x - cx - lz * 0.5, y - cap, z - cz + lx * 0.5, 1.1 * capA + 0.5, 0.45, 0.9 * capA + 0.4, 0.3), 0.35);
+      return d - 1.2 * (fbm3(x * 0.33 + o, y * 0.3, z * 0.33, 2) - 0.5) - erode(x + o, y, z, 0.8, 0.5, 0.12);
+    }, [-3.6, -1.6, -3.6, 3.6, 10.6, 3.6], [37, 62, 37], rockAux);
+    endMesh('hoodoo' + v);
+  }
+  // the balanced rock: a boulder on a weathered neck
+  beginMesh();
+  nets((x, y, z) => {
+    const neck = max(hypot(x, z) - (3.3 - 0.12 * y + 0.45 * sin(y * 1.3) - 0.7 * exp(-(((y - 9.6) / 1.6) ** 2))), y - 12.6, -y - 2) * 0.8;
+    let top = sdEll(x - 0.6, y - 15.6, z + 0.3, 6, 4.3, 4.8) - 1.6 * (fbm3(x * 0.2 + 3, y * 0.2, z * 0.2, 3) - 0.5);
+    top = max(top, 0.5 * x + 0.75 * y + 0.43 * z - 14.6, -0.7 * x + 0.6 * y - 0.39 * z - 11.2, y - 19.3);
+    return smin(neck - 0.9 * (fbm3(x * 0.3, y * 0.25, z * 0.3 + 9, 2) - 0.5), top, 0.9) - erode(x, y, z, 0.8, 0.3, 0.45);
+  }, [-8, -2, -8, 8.5, 21.5, 8], [48, 68, 46], rockAux);
+  endMesh('balanced');
+  // loose boulders and pebbles
+  for (let v = 0; v < 3; v++) {
+    const a = rr(0.7, 1), b = rr(0.55, 0.9), c = rr(0.7, 1), o = rr(0, 50), pl = [rdir(-1), rdir(-1), rdir(-1)];
+    beginMesh();
+    nets((x, y, z) => {
+      let d = sdEll(x, y, z, a, b, c);
+      for (const n of pl) d = max(d, x * n[0] + y * n[1] + z * n[2] - 0.62);
+      return d - 0.3 * (fbm3(x * 1.7 + o, y * 1.7, z * 1.7, 3) - 0.5);
+    }, [-1.3, -1.3, -1.3, 1.3, 1.3, 1.3], [26, 26, 26], rockAux);
+    endMesh('boulder' + v);
+  }
+  beginMesh();
+  nets((x, y, z) => sdEll(x, y, z, 1, 0.6, 0.8) - 0.3 * (fbm3(x * 1.5, y * 1.5 + 9, z * 1.5, 2) - 0.5), [-1.3, -1, -1.3, 1.3, 1, 1.3], [11, 9, 11], rockAux);
+  endMesh('pebble');
+  // the petroglyph slab: flat varnished face on +z
+  beginMesh();
+  nets((x, y, z) => {
+    // a fallen block with one flat, varnished face
+    return max(sdEll(x, y - 1.0, z + 1.3, 3.4, 2.8, 2.1) - 0.7 * (fbm3(x * 0.7, y * 0.7, z * 0.7, 3) - 0.5), z - 0.05);
+  }, [-4, -2, -3.8, 4, 4.2, 0.4], [54, 42, 28], () => [M_PANEL, 0, 0]);
+  endMesh('panel');
+}
+
+function buildSetPieces() {
+  // 1950s pickup, nose toward +x, metres
+  const wheels = [[1.55, 0.36, 0.8], [1.55, 0.36, -0.8], [-1.3, 0.36, 0.84], [-1.3, 0.36, -0.84]];
+  const wheel = (x, y, z) => { let d = 1e9; for (const w of wheels) d = min(d, max(hypot(x - w[0], y - w[1]) - 0.37, abs(z - w[2]) - 0.11) - 0.03); return d; };
+  beginMesh();
+  nets((x, y, z) => {
+    const az = abs(z);
+    let cab = sdBox(x - 0.42, y - 1.14, z, 0.64, 0.52, 0.84, 0.24);
+    cab = max(cab, -sdBox(x - 0.42, y - 1.12, z, 0.56, 0.45, 0.76, 0.2));                       // hollow
+    cab = max(cab, -sdBox(x - 1.0, y - 1.36, z, 0.3, 0.2, 0.66, 0.08));                           // windshield
+    cab = max(cab, -sdBox(x - 0.45, y - 1.36, az - 0.84, 0.36, 0.19, 0.2, 0.06));                 // side windows
+    cab = max(cab, -sdBox(x + 0.2, y - 1.38, z, 0.2, 0.15, 0.5, 0.06));                           // rear window
+    const hood = sdBox(x - 1.5, y - 0.9, z, 0.66, 0.27, 0.62 - 0.12 * clamp(x - 1.2, 0, 1), 0.22);
+    const fend = min(sdEll(x - 1.55, y - 0.7, az - 0.78, 0.66, 0.36, 0.25), sdEll(x + 1.3, y - 0.7, az - 0.93, 0.62, 0.36, 0.2));
+    let bed = sdBox(x + 1.28, y - 0.85, z, 1.12, 0.3, 0.9, 0.05);
+    bed = max(bed, -sdBox(x + 1.28, y - 0.98, z, 1.03, 0.36, 0.81, 0.03));
+    const lamp = hypot(x - 2.1, y - 0.86, az - 0.6) - 0.14, bump = sdCap(x, y, z, 2.3, 0.52, -0.95, 2.3, 0.52, 0.95, 0.07);
+    const board = sdBox(x - 0.3, y - 0.5, az - 0.95, 0.75, 0.035, 0.12, 0.03), frame = sdBox(x, y - 0.5, z, 2.2, 0.09, 0.5, 0.04);
+    let d = min(smin(smin(cab, hood, 0.1), fend, 0.08), bed, lamp, bump, board, frame);
+    d = max(d, -(hypot(x - 2.17, y - 0.86, az - 0.6) - 0.09));
+    d += 0.012 * (vnoise(x * 9, y * 9, z * 9) - 0.5);
+    return min(d, wheel(x, y, z));
+  }, [-2.6, 0, -1.25, 2.5, 1.8, 1.25], [118, 43, 59], (x, y, z) => [wheel(x, y, z) < 0.03 ? M_TIRE : M_RUST, 0, 0]);
+  endMesh('truck');
+
+  // windmill tower (the wheel is its own mesh so it can turn)
+  beginMesh();
+  { const H = 9, leg = (s, t) => [s[0] * mix(1.35, 0.22, t), H * t, s[1] * mix(1.35, 0.22, t)], C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (let i = 0; i < 4; i++) {
+      const a = C[i], b = C[(i + 1) % 4];
+      beam(leg(a, 0), leg(a, 1), 0.05, M_STEEL);
+      for (let l = 0; l < 5; l++) {
+        const t0 = l / 5, t1 = (l + 1) / 5;
+        beam(leg(a, t1), leg(b, t1), 0.03, M_STEEL);
+        beam(leg(a, t0), leg(b, t1), 0.02, M_STEEL); beam(leg(b, t0), leg(a, t1), 0.02, M_STEEL);
+      }
+    }
+    box([0, H + 0.02, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 0.02, 0.5, M_PLANK);
+    box([0, H + 0.42, 0.05], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.14, 0.2, 0.3, M_STEEL);
+    beam([0, H + 0.42, -0.2], [0, H + 0.42, -2.5], 0.025, M_STEEL);
+    box([0, H + 0.42, -2.6], [0, 0, 1], [0, 1, 0], [1, 0, 0], 0.65, 0.42, 0.006, M_STEEL);
+    tube([0, 0, 0], [0, H, 0], 0.03, 0.03, 6, M_STEEL, 0, 0, 0);
+    tube([0, 0.25, 0], [5.2, 0.25, -3.4], 0.04, 0.04, 6, M_STEEL, 0, 0, 0); }
+  endMesh('mill');
+  beginMesh();
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * TAU, c = cos(a), s = sin(a), rad = [c, s, 0], tan_ = [-s * 0.83, c * 0.83, 0.55];
+    box([c * 1.02, s * 1.02, 0], rad, tan_, cross(rad, tan_), 0.62, 0.15, 0.004, M_STEEL, 2);
+    const a2 = ((i + 1) / 18) * TAU;
+    beam([c * 1.55, s * 1.55, 0], [cos(a2) * 1.55, sin(a2) * 1.55, 0], 0.012, M_STEEL, 2);
+    beam([c * 0.55, s * 0.55, 0], [cos(a2) * 0.55, sin(a2) * 0.55, 0], 0.012, M_STEEL, 2);
+    if (i % 3 === 0) beam([0, 0, -0.05], [c * 1.55, s * 1.55, 0], 0.012, M_STEEL, 2);
+  }
+  endMesh('wheel');
+  // stock tank with still water
+  beginMesh();
+  tube([0, -0.4, 0], [0, 0.72, 0], 2.6, 2.6, 40, M_STEEL, 0, 0, 0, 0.5, 1); tube([0, -0.4, 0], [0, 0.72, 0], 2.54, 2.54, 40, M_STEEL, 0, 0, 0, 0.5, 0.8);
+  { const base = MV.length / VS; vert(0, 0.58, 0, 0, 1, 0, M_WATER, 0, 1, 0);
+    for (let i = 0; i < 40; i++) { const a = (i / 40) * TAU; vert(cos(a) * 2.55, 0.58, sin(a) * 2.55, 0, 1, 0, M_WATER, 0, 1, 0); MI.push(base, base + 1 + i, base + 1 + ((i + 1) % 40)); } }
+  endMesh('tank');
+}
+
+// where the owl sits, in the snag's own coordinates
+let PERCH = [0, 4, 0];
+function buildPlants() {
+  const branch = (p, d, len, r, depth, tips) => {
+    const q = [p[0] + d[0] * len, p[1] + d[1] * len, p[2] + d[2] * len];
+    tube(p, q, r, r * 0.8, depth ? 6 : 8, M_BARK, p[1] * 0.012, q[1] * 0.012, 1, 0.6, 0.8);
+    // dead leaves hang as a shaggy sleeve under each crown
+    for (let i = 0; i < 9; i++) { const t = rr(0.5, 1), a = rnd() * TAU; blade([mix(p[0], q[0], t), mix(p[1], q[1], t), mix(p[2], q[2], t)], norm3([cos(a), -0.9, sin(a)]), 0.22, 0.05, 0.2, 1, M_BARK, 0, 0, 1, 0.3); }
+    if (depth < 3 && (depth < 1 || rnd() < 0.75)) {
+      for (let n = depth === 0 ? 3 : 2; n--;) branch(q, norm3([d[0] * 0.5 + rr(-1, 1), d[1] * 0.5 + rr(0.25, 0.9), d[2] * 0.5 + rr(-1, 1)]), len * rr(0.6, 0.85), r * 0.72, depth + 1, tips);
+    } else {
+      // crown of dagger leaves
+      for (let i = 0; i < 54; i++) {
+        const o = norm3([d[0] + rr(-1, 1) * 1.2, d[1] + rr(-1, 1) * 1.2, d[2] + rr(-1, 1) * 1.2]);
+        blade([q[0] - d[0] * rnd() * 0.25, q[1] - d[1] * rnd() * 0.25, q[2] - d[2] * rnd() * 0.25], o, rr(0.32, 0.5), 0.05, 0.06, 1, M_SPIKE, q[1] * 0.012, q[1] * 0.012 + 0.02, 1);
+      }
+    }
+  };
+  for (let v = 0; v < 3; v++) { beginMesh(); branch([0, -0.2, 0], norm3([rr(-0.1, 0.1), 1, rr(-0.1, 0.1)]), rr(1.5, 2.2), rr(0.17, 0.24), 0); endMesh('joshua' + v); }
+  for (let v = 0; v < 2; v++) {
+    beginMesh();
+    for (let i = 0; i < 44; i++) { const d = rdir(0.25, 1.2); blade([d[0] * 0.08, 0, d[2] * 0.08], d, rr(0.3, 0.6), 0.055, 0.45, 2, M_SAGE, 0, 0.16, 1, 0.5); }
+    endMesh('sage' + v);
+  }
+  beginMesh();
+  for (let i = 0; i < 12; i++) {
+    const d = rdir(0.55, 0.9), L = rr(1, 1.9);
+    tube([d[0] * 0.05, 0, d[2] * 0.05], [d[0] * L, d[1] * L, d[2] * L], 0.014, 0.006, 4, M_CREO, 0, 0.3, 1, 0.3, 0.3);
+    for (let j = 0; j < 9; j++) { const t = rr(0.45, 1) * L; blade([d[0] * t, d[1] * t, d[2] * t], rdir(-0.5), 0.11, 0.07, 0.2, 1, M_CREO, 0.3 * t / L, 0.34 * t / L, 1, 0.4); }
+  }
+  endMesh('creosote');
+  for (let v = 0; v < 2; v++) {
+    beginMesh();
+    for (let i = 0; i < 46; i++) blade([0, 0.05, 0], rdir(0.05, 1.3), rr(0.4, 0.62), 0.05, 0.12, 2, M_SPIKE, 0, 0.03, 1);
+    if (v) { tube([0, 0, 0], [0.05, 1.7, 0.03], 0.02, 0.012, 5, M_GRASS, 0, 0.1, 1, 0.7, 0.9); for (let i = 0; i < 16; i++) blade([0.04, rr(1.1, 1.7), 0.02], rdir(-0.6), 0.1, 0.06, 0.6, 1, M_GRASS, 0.1, 0.12, 1, 0.5); }
+    endMesh('yucca' + v);
+  }
+  // cholla: jointed stems
+  const joint = (p, d, depth) => {
+    const L = rr(0.18, 0.28), m = [p[0] + d[0] * L * 0.5, p[1] + d[1] * L * 0.5, p[2] + d[2] * L * 0.5], q = [p[0] + d[0] * L, p[1] + d[1] * L, p[2] + d[2] * L];
+    tube(p, m, 0.03, 0.05, 6, M_CHOLLA, 0, 0, 0, 0.6, 0.9); tube(m, q, 0.05, 0.028, 6, M_CHOLLA, 0, 0, 0, 0.9, 1);
+    if (depth < 3) for (let n = depth < 2 ? 3 : 2; n--;) joint(q, norm3([d[0] * 0.4 + rr(-1, 1), d[1] * 0.4 + rr(0.1, 1), d[2] * 0.4 + rr(-1, 1)]), depth + 1);
+  };
+  beginMesh(); tube([0, -0.1, 0], [0, 0.55, 0], 0.07, 0.05, 7, M_BARK, 0, 0, 0, 0.5, 0.7); for (let n = 4; n--;) joint([0, 0.5, 0], rdir(0.4), 0); endMesh('cholla');
+  beginMesh();
+  for (let i = 0; i < 14; i++) { const d = rdir(0.5, 0.8); blade([d[0] * 0.04, 0, d[2] * 0.04], d, rr(0.2, 0.45), 0.014, 0.7, 2, M_GRASS, 0, 0.2, 1, 0.2); }
+  endMesh('grass');
+  // a dead juniper snag
+  // the snag is one smooth shape: capsules along every limb, blended so the forks have no seams
+  const caps = [[0.15, 1.85, 0.06, 0.9, 2.37, 0.31, 0.085, 0.07], [0.9, 2.37, 0.31, 1.5, 2.36, 0.5, 0.07, 0.055], [1.5, 2.36, 0.5, 2.1, 2.55, 0.52, 0.055, 0.03]];
+  const grow2 = (p, d, len, r, depth) => {
+    let q = p;
+    for (let i = 0; i < 4; i++) {
+      const n = [q[0] + d[0] * len / 4, q[1] + d[1] * len / 4, q[2] + d[2] * len / 4];
+      caps.push([...q, ...n, r * (1 - i * 0.09), r * (1 - (i + 1) * 0.09)]); q = n;
+      d = norm3([d[0] + rr(-0.3, 0.3), d[1] + rr(-0.15, 0.22), d[2] + rr(-0.3, 0.3)]);
+    }
+    if (depth < 2) for (let n = 2; n--;) grow2(q, norm3([d[0] + rr(-0.9, 0.9), d[1] * 0.6 + rr(0, 0.6), d[2] + rr(-0.9, 0.9)]), len * 0.62, r * 0.64, depth + 1);
+  };
+  grow2([0, -0.3, 0], [0.12, 1, 0.05], 3.4, 0.2, 0);
+  PERCH = [1.15, 2.41, 0.4];
+  const lo = [0, 1, 2].map((k) => min(...caps.map((c) => min(c[k], c[k + 3]))) - 0.3), hi = [0, 1, 2].map((k) => max(...caps.map((c) => max(c[k], c[k + 3]))) + 0.3);
+  beginMesh();
+  nets((x, y, z) => {
+    let d = 1e9;
+    for (const c of caps) d = smin(d, sdCap(x, y, z, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]), 0.06);
+    return d - 0.025 * (vnoise(x * 9 + y * 2, y * 1.2, z * 9) - 0.5);
+  }, [...lo, ...hi], [0, 1, 2].map((k) => ceil((hi[k] - lo[k]) / 0.05)), () => [M_WOOD, 0, 0]);
+  endMesh('snag');
+}
+
+// eye positions (x mirrored), eye size, and eyeshine colour for each animal
+const KIND = {
+  fox:  { eye: [0.027, 0.318, 0.272], es: 0.07, col: [0.55, 1, 0.75], side: 0.25, tint: 0, speed: 3.4, pause: [2, 7], flee: 3.2, count: 7 },
+  hare: { eye: [0.05, 0.315, 0.185], es: 0.075, col: [1, 0.32, 0.12], side: 0.8, tint: 1, speed: 5, pause: [3, 9], flee: 4.2, count: 10 },
+  rat:  { eye: [0.016, 0.047, 0.056], es: 0.04, col: [1, 0.45, 0.16], side: 0.6, tint: 2, speed: 1.6, pause: [1, 4], flee: 1.5, count: 26 },
+  scorp: { eye: null, speed: 0.12, pause: [3, 12], flee: 0, count: 34 },
+};
+function buildAnimals() {
+  const legs = (top, k) => (x, y, z) => [M_FUR, y < top && abs(x) > 0.012 * k ? (top - y) * 0.5 : 0, 3];
+  beginMesh();
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = smin(sdEll(x, y - 0.225, z, 0.08, 0.082, 0.2), sdEll(x, y - 0.25, z - 0.12, 0.075, 0.085, 0.09), 0.03);
+    d = smin(d, hypot(x, y - 0.3, z - 0.225) - 0.062, 0.03);
+    d = smin(d, sdCap(x, y, z, 0, 0.285, 0.265, 0, 0.268, 0.345, 0.032, 0.013), 0.02);
+    d = smin(d, sdEll(ax - 0.046, y - 0.385, z - 0.2, 0.03, 0.07, 0.012), 0.012);
+    d = smin(d, sdCap(x, y, z, 0, 0.21, -0.19, 0, 0.11, -0.47, 0.035, 0.05), 0.03);
+    d = smin(d, sdCap(ax, y, z, 0.05, 0.2, 0.13, 0.05, 0, 0.14, 0.02, 0.014), 0.015);
+    return smin(d, sdCap(ax, y, z, 0.05, 0.2, -0.13, 0.055, 0, -0.15, 0.024, 0.014), 0.015);
+  }, [-0.15, -0.02, -0.54, 0.15, 0.47, 0.38], [26, 42, 78], (x, y, z) => (z < -0.2 ? [M_FUR, 0, 3] : legs(0.16, 1)(x, y, z)));
+  endMesh('fox');
+  beginMesh();
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = sdEll(x, y - 0.2, z + 0.03, 0.078, 0.1, 0.18);
+    d = smin(d, sdEll(x, y - 0.3, z - 0.17, 0.05, 0.055, 0.07), 0.03);
+    d = smin(d, sdCap(ax, y * 1, z * 2.2, 0.028, 0.34, 0.15 * 2.2, 0.05, 0.54, 0.11 * 2.2, 0.024, 0.02), 0.01);
+    d = smin(d, sdEll(ax - 0.07, y - 0.1, z + 0.12, 0.032, 0.085, 0.1), 0.02);
+    d = smin(d, sdCap(ax, y, z, 0.07, 0.05, -0.1, 0.07, 0.012, 0.02, 0.016), 0.01);
+    d = smin(d, sdCap(ax, y, z, 0.04, 0.18, 0.1, 0.04, 0, 0.12, 0.018, 0.013), 0.012);
+    return smin(d, hypot(x, y - 0.2, z + 0.21) - 0.035, 0.02);
+  }, [-0.14, -0.02, -0.28, 0.14, 0.58, 0.28], [26, 52, 50], legs(0.1, 1));
+  endMesh('hare');
+  beginMesh();
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = smin(sdEll(x, y - 0.036, z, 0.03, 0.032, 0.045), hypot(x, y - 0.042, z - 0.045) - 0.022, 0.012);
+    d = smin(d, sdEll(ax - 0.017, y - 0.066, z - 0.04, 0.008, 0.012, 0.004), 0.004);
+    d = smin(d, sdCap(ax, y, z, 0.022, 0.012, -0.03, 0.024, 0.006, 0.02, 0.007), 0.006);
+    d = smin(d, sdCap(x, y, z, 0, 0.025, -0.04, 0, 0.045, -0.19, 0.005, 0.004), 0.006);
+    return smin(d, sdEll(x, y - 0.047, z + 0.2, 0.008, 0.008, 0.018), 0.006);
+  }, [-0.05, -0.004, -0.23, 0.05, 0.085, 0.08], [26, 24, 80], () => [M_FUR, 0, 0]);
+  endMesh('rat');
+  beginMesh();
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = smin(sdEll(x, y - 0.23, z, 0.118 - 0.12 * (0.23 - y) * (y < 0.23 ? 1 : 0), 0.2, 0.105), sdEll(x, y - 0.415, z - 0.005, 0.1, 0.085, 0.088), 0.035);
+    d = smin(d, sdEll(ax - 0.046, y - 0.425, z - 0.066, 0.058, 0.06, 0.036), 0.008);          // facial discs
+    d = smin(d, sdCap(ax, y, z, 0.06, 0.475, 0.01, 0.105, 0.565, -0.02, 0.022, 0.004), 0.012);  // ear tufts
+    d = smin(d, sdCap(x, y, z, 0, 0.412, 0.092, 0, 0.38, 0.108, 0.015, 0.004), 0.006);         // beak
+    d = smin(d, sdEll(ax - 0.108, y - 0.21, z + 0.025, 0.046, 0.185, 0.1), 0.006);               // folded wings
+    d = smin(d, sdEll(x, y - 0.02, z + 0.085, 0.06, 0.1, 0.022), 0.02);                        // tail
+    d = smin(d, sdCap(ax, y, z, 0.04, 0.05, 0.02, 0.04, 0.0, 0.04, 0.024, 0.02), 0.01);
+    for (let t = -1; t <= 1; t++) d = min(d, sdCap(ax, y, z, 0.04, 0.0, 0.04, 0.04 + t * 0.022, -0.012, 0.085, 0.009, 0.004));
+    return d;
+  }, [-0.16, -0.05, -0.15, 0.16, 0.59, 0.15], [46, 80, 42], () => [M_FEATHER, 0, 0]);
+  endMesh('owl');
+  beginMesh();
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = sdEll(x, y - 0.007, z, 0.012, 0.006, 0.021);
+    // tail arching over the back, sting at the tip
+    const T = [[0, 0.007, -0.02], [0, 0.012, -0.034], [0, 0.026, -0.04], [0, 0.04, -0.032], [0, 0.046, -0.018], [0, 0.04, -0.008]];
+    for (let i = 0; i < 5; i++) d = smin(d, sdCap(x, y, z, ...T[i], ...T[i + 1], 0.0042 - i * 0.0004), 0.002);
+    d = smin(d, sdCap(ax, y, z, 0.007, 0.007, 0.018, 0.02, 0.008, 0.03, 0.003), 0.002);
+    d = smin(d, sdCap(ax, y, z, 0.02, 0.008, 0.03, 0.016, 0.008, 0.046, 0.0045, 0.002), 0.002);
+    for (let i = 0; i < 4; i++) { const zz = 0.012 - i * 0.008; d = min(d, sdCap(ax, y, z, 0.008, 0.007, zz, 0.022, 0.012, zz - 0.004 * (i - 1.5), 0.002), sdCap(ax, y, z, 0.022, 0.012, zz - 0.004 * (i - 1.5), 0.03, 0, zz - 0.007 * (i - 1.5), 0.0017)); }
+    return d;
+  }, [-0.036, -0.002, -0.05, 0.036, 0.054, 0.054], [44, 34, 62], () => [M_CHITIN, 0, 0]);
+  endMesh('scorp');
+}
+
+// things that are not on any species list
+function buildStrangers() {
+  beginMesh();   // a small grey visitor
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = smin(sdEll(x, y - 1.08, z, 0.15, 0.165, 0.16), sdEll(x, y - 0.97, z - 0.02, 0.085, 0.1, 0.085), 0.05);
+    d = smin(d, sdCap(x, y, z, 0, 0.86, 0, 0, 0.98, 0, 0.034), 0.02);
+    d = smin(d, sdEll(x, y - 0.7, z, 0.105, 0.2, 0.07), 0.03);
+    d = smin(d, sdCap(ax, y, z, 0.115, 0.85, 0, 0.175, 0.6, 0.02, 0.026, 0.021), 0.02);
+    d = smin(d, sdCap(ax, y, z, 0.175, 0.6, 0.02, 0.15, 0.37, 0.07, 0.021, 0.018), 0.012);
+    d = smin(d, sdEll(ax - 0.15, y - 0.33, z - 0.075, 0.022, 0.045, 0.018), 0.012);
+    d = smin(d, sdCap(ax, y, z, 0.055, 0.56, 0, 0.062, 0.28, 0.012, 0.036, 0.028), 0.02);
+    d = smin(d, sdCap(ax, y, z, 0.062, 0.28, 0.012, 0.06, 0.025, 0, 0.027, 0.024), 0.012);
+    return smin(d, sdEll(ax - 0.06, y - 0.015, z - 0.035, 0.03, 0.02, 0.06), 0.012);
+  }, [-0.27, -0.02, -0.22, 0.27, 1.28, 0.22], [40, 94, 32], () => [M_ALIEN, 0, 0]);
+  endMesh('alien');
+  beginMesh();   // a very tall, very thin figure
+  nets((x, y, z) => {
+    const ax = abs(x);
+    let d = smin(sdEll(x, y - 2.86, z, 0.1, 0.135, 0.1), sdEll(x, y - 2.27, z, 0.125, 0.43, 0.085), 0.06);
+    d = smin(d, sdCap(ax, y, z, 0.14, 2.56, 0, 0.21, 1.75, 0, 0.036, 0.03), 0.03);
+    d = smin(d, sdCap(ax, y, z, 0.21, 1.75, 0, 0.18, 0.92, 0.06, 0.03, 0.026), 0.02);
+    d = smin(d, sdCap(ax, y, z, 0.065, 1.88, 0, 0.08, 0.95, 0, 0.048, 0.04), 0.03);
+    return smin(d, sdCap(ax, y, z, 0.08, 0.95, 0, 0.085, 0, 0, 0.04, 0.036), 0.02);
+  }, [-0.3, -0.03, -0.2, 0.3, 3.04, 0.2], [30, 154, 20], () => [M_SHADE, 0, 0]);
+  endMesh('shade');
+  beginMesh();   // and something that was never in the flight plan
+  nets((x, y, z) => smin(sdEll(x, y, z, 4, 0.5, 4), sdEll(x, y - 0.45, z, 1.6, 1.05, 1.6), 0.3), [-4.3, -0.8, -4.3, 4.3, 1.8, 4.3], [58, 18, 58], () => [M_UFO, 0, 0]);
+  endMesh('ufo');
+}
+
+// ---- instances ----
+// 12 floats each: position, scale, orientation quaternion, seed, animation phase, tint, fade distance
+const IS = 12, INST = {};
+const quat = (yaw, px = 0, rz = 0) => {
+  const cy = cos(yaw / 2), sy = sin(yaw / 2), cx = cos(px / 2), sx = sin(px / 2), cz = cos(rz / 2), sz = sin(rz / 2);
+  // q = qy * qx * qz
+  const ax = cy * sx, ay = sy * cx, az = -sy * sx, aw = cy * cx;
+  return [ax * cz + ay * sz, ay * cz - ax * sz, az * cz + aw * sz, aw * cz - az * sz];
+};
+const put = (name, x, y, z, s, q, fade = 1e9, tint = 0) => { (INST[name] ||= []).push(x, y, z, s, q[0], q[1], q[2], q[3], rnd(), 0, tint, fade); };
+
+// HT: ground height, MT: wash / rock / vegetation / slot masks, both 2048 x 2048 over the central square kilometre
+let HT, MT;
+const WN = 2048, W0 = -512, WT = 0.5;
+const groundH = (x, z) => {
+  const fx = clamp((x - W0) / WT, 0, WN - 1.001), fz = clamp((z - W0) / WT, 0, WN - 1.001), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = i + j * WN;
+  return mix(mix(HT[k], HT[k + 1], u), mix(HT[k + WN], HT[k + WN + 1], u), v);
+};
+const maskAt = (x, z, ch) => MT[(clamp(round((x - W0) / WT), 0, WN - 1) + clamp(round((z - W0) / WT), 0, WN - 1) * WN) * 4 + ch] / 255;
+const slope = (x, z) => hypot(groundH(x + 1, z) - groundH(x - 1, z), groundH(x, z + 1) - groundH(x, z - 1)) / 2;
+
+const SPOTS = { cricket: [], rattle: [], animal: {}, glint: [] };
+const PLACE = { arch: [4, -47], balanced: [-52, -30], truck: [44, 62], mill: [-92, 76], tank: [-86.8, 72.6], snag: [33, 9], panel: [116, -21], window: [-218, 62] };
+function placeWorld() {
+  const G = (p) => groundH(p[0], p[1]);
+  put('arch', ...[PLACE.arch[0], G(PLACE.arch) - 1.5, PLACE.arch[1]], 1, quat(0.12));
+  put('balanced', PLACE.balanced[0], G(PLACE.balanced) - 0.8, PLACE.balanced[1], 1, quat(1.1));
+  put('window', PLACE.window[0], G(PLACE.window) - 1.5, PLACE.window[1], 1.3, quat(0.9));
+  // the petroglyph slab leans against the foot of the east mesa
+  for (let x = 80; x < 170; x += 0.5) if (maskAt(x, 12, 1) > 0.08 || slope(x, 12) > 0.35) { PLACE.panel = [x - 3, 12]; break; }
+  put('panel', PLACE.panel[0], G(PLACE.panel) + 0.9, PLACE.panel[1], 1, quat(-PI / 2 + 0.2, -0.1));
+  // the truck settles into the nearest wash
+  { let best = 0; for (let i = 0; i < 400; i++) { const x = 44 + rr(-30, 30), z = 62 + rr(-30, 30), w = maskAt(x, z, 0) - hypot(x - 44, z - 62) * 0.01; if (w > best) { best = w; PLACE.truck = [x, z]; } }
+    put('truck', PLACE.truck[0], G(PLACE.truck) - 0.66, PLACE.truck[1], 1, quat(2.2, 0.07, -0.1)); }
+  put('mill', PLACE.mill[0], G(PLACE.mill) - 0.1, PLACE.mill[1], 1, quat(0));
+  put('wheel', PLACE.mill[0], G(PLACE.mill) + 9.32, PLACE.mill[1] + 0.52, 1, quat(0));
+  put('tank', PLACE.tank[0], G(PLACE.tank) - 0.12, PLACE.tank[1], 1, quat(0));
+  put('snag', PLACE.snag[0], G(PLACE.snag), PLACE.snag[1], 1, quat(0));
+  put('owl', PLACE.snag[0] + PERCH[0], G(PLACE.snag) + PERCH[1] - 0.05, PLACE.snag[1] + PERCH[2], 1.2, quat(0));
+
+  // hoodoo gardens
+  for (const [cx, cz, r, n] of [[-130, 150, 62, 46], [70, -160, 36, 15], [-240, -40, 42, 17], [200, 110, 46, 20], [-20, 210, 42, 15]]) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * TAU, d = r * sqrt(rnd()), x = cx + cos(a) * d, z = cz + sin(a) * d, s = rr(0.45, 1.7) * (1.25 - d / r * 0.6);
+      if (maskAt(x, z, 1) > 0.5) continue;
+      put('hoodoo' + (i & 7), x, groundH(x, z) - 0.6 * s, z, s, quat(rnd() * TAU, rr(-0.04, 0.04), rr(-0.04, 0.04)));
+    }
+  }
+  // talus boulders under the cliffs, chockstones in the slot, pebbles in the washes
+  for (let i = 0; i < 60000 && (INST.boulder0?.length || 0) < 520 * IS; i++) {
+    const x = rr(-500, 500), z = rr(-500, 500), rk = maskAt(x, z, 1);
+    if (rk < 0.08 || rk > 0.75 || slope(x, z) > 0.9) continue;
+    const s = 0.4 + 2.6 * rnd() ** 3;
+    put('boulder' + (i % 3), x, groundH(x, z) + s * 0.15, z, s, quat(rnd() * TAU, rr(-0.5, 0.5), rr(-0.5, 0.5)));
+  }
+  for (let i = 0; i < 14; i++) { const p = slotAt(rr(0.08, 0.92)), s = rr(0.35, 0.9); put('boulder' + (i % 3), p[0] + rr(-0.6, 0.6), groundH(p[0], p[1]) + s * 0.3, p[1] + rr(-0.6, 0.6), s, quat(rnd() * TAU, rr(-1, 1), rr(-1, 1))); }
+  for (let i = 0; i < 9; i++) { const a = rnd() * TAU, d = rr(9, 24), x = PLACE.balanced[0] + cos(a) * d, z = PLACE.balanced[1] + sin(a) * d, s = rr(0.6, 2.2); put('boulder' + (i % 3), x, groundH(x, z) + s * 0.1, z, s, quat(rnd() * TAU, rr(-0.5, 0.5), rr(-0.5, 0.5))); }
+  for (let i = 0, n = 0; i < 400000 && n < 9000; i++) {
+    const x = rr(-500, 500), z = rr(-500, 500), w = maskAt(x, z, 0), rk = maskAt(x, z, 1);
+    if (rnd() > w * 0.9 + (rk > 0.05 && rk < 0.6 ? 0.5 : 0.015)) continue;
+    const s = 0.05 + 0.22 * rnd() ** 2; n++;
+    put('pebble', x, groundH(x, z) + s * 0.2, z, s, quat(rnd() * TAU, rr(-0.6, 0.6), rr(-0.6, 0.6)), 110);
+  }
+  for (let n = 0; n < 24000;) { const x = rr(-500, 500), z = rr(-500, 500); if (maskAt(x, z, 1) > 0.3) continue; const s = 0.025 + 0.09 * rnd() ** 2; n++; put('pebble', x, groundH(x, z) + s * 0.25, z, s, quat(rnd() * TAU, rr(-0.6, 0.6), rr(-0.6, 0.6)), 55); }
+  buildSlot();
+  // plants: thicker where the vegetation mask says so, joshua trees in groves
+  const grow = (name, count, fade, dens, smin_, smax, sink = 0) => {
+    for (let i = 0, n = 0; i < count * 60 && n < count; i++) {
+      const x = rr(-500, 500), z = rr(-500, 500);
+      if (maskAt(x, z, 1) > 0.15 || maskAt(x, z, 0) > 0.3 || rnd() > dens(x, z, maskAt(x, z, 2)) || slope(x, z) > 0.5 || hypot(x + 21.5, z + 28) < 8) continue;
+      n++; put(typeof name === 'string' ? name : name[n % name.length], x, groundH(x, z) - sink, z, rr(smin_, smax), quat(rnd() * TAU, rr(-0.08, 0.08), rr(-0.08, 0.08)), fade);
+    }
+  };
+  const grove = (x, z) => sstep(0.5, 0.62, fbm3(x / 130 + 7, 3, z / 130, 3));
+  grow(['sage0', 'sage1'], 9500, 170, (x, z, v) => 0.08 + v * 0.9, 0.7, 1.7);
+  grow('grass', 15000, 85, (x, z, v) => 0.15 + v * 0.6, 0.6, 1.5);
+  grow('creosote', 2600, 260, (x, z, v) => 0.1 + (1 - v) * 0.3, 0.6, 1.25);
+  grow(['yucca0', 'yucca1', 'yucca0'], 1500, 220, (x, z, v) => 0.05 + grove(x, z) * 0.5, 0.7, 1.4);
+  grow('cholla', 900, 230, (x, z, v) => 0.05 + sstep(0.45, 0.6, fbm3(x / 90, 9, z / 90 + 4, 3)) * 0.7, 0.8, 1.7);
+  grow(['joshua0', 'joshua1', 'joshua2'], 300, 900, (x, z, v) => (hypot(x - 2, z + 30) < 34 || (abs(x - 2) < 30 && z < 0 && z > -200) ? 0 : 0.02 + grove(x, z)), 0.75, 1.5, 0.1);
+  // a few plants by hand near the start, so the first sweep of the flashlight finds something
+  for (const [n, x, z, s] of [['joshua1', -13, -9, 1.2], ['joshua0', 17, 14, 1], ['yucca1', 7, -9, 1.1], ['cholla', -8, 6, 1.3], ['sage0', 4, -6, 1.3], ['sage1', -5, -11, 1.2], ['creosote', 12, -15, 1], ['yucca0', -10, 3, 1]]) put(n, x, groundH(x, z), z, s, quat(rnd() * TAU), 900);
+
+  // sounds and small lives
+  for (let i = 0; i < 4000 && SPOTS.cricket.length < 48; i++) { const x = rr(-330, 330), z = rr(-330, 330); if (maskAt(x, z, 2) > 0.5 && rnd() < 0.3) SPOTS.cricket.push([x, groundH(x, z) + 0.1, z]); }
+  for (let i = 0; i < 4000 && SPOTS.rattle.length < 9; i++) { const x = rr(-260, 260), z = rr(-260, 260), rk = maskAt(x, z, 1); if (rk > 0.15 && rk < 0.5) SPOTS.rattle.push([x, groundH(x, z) + 0.1, z]); }
+  for (const k in KIND) {
+    const A = SPOTS.animal[k] = [];
+    for (let i = 0; i < 20000 && A.length < KIND[k].count; i++) {
+      const near = A.length < KIND[k].count * 0.45, R = near ? 55 : 300, x = rr(-R, R), z = rr(-R, R) - (near ? 8 : 0);
+      if (maskAt(x, z, 1) > 0.1 || slope(x, z) > 0.4 || hypot(x, z) < 7) continue;
+      A.push([x, z]);
+    }
+  }
+  for (let i = 0; i < 9000; i++) { const x = rr(-420, 420), z = rr(-420, 420); if (maskAt(x, z, 1) < 0.3) SPOTS.glint.push(x, groundH(x, z) + 0.012, z); }
+}
+
+// The slot canyon's walls: two curved sheets that follow the centre line, narrow at the floor, scalloped, and
+// opening toward the rim. Cut into pieces so each can be culled on its own.
+const SLOT_NC = 880, SLOT_NR = 60;
+// smoothed wall height per column, left side then right, shared with the collision test in main.js
+const SLOT_RIM = new Float32Array((SLOT_NC + 1) * 2);
+function buildSlot() {
+  const nrm = (s) => { const a = slotAt(s - 0.0005), b = slotAt(s + 0.0005), dx = b[0] - a[0], dz = b[1] - a[1], l = hypot(dx, dz); return [-dz / l, dx / l]; };
+  // wall height per column: the highest ground found beyond the wall, smoothed along the canyon so the rim never drops
+  // into a neighbouring bend
+  const raw = [[], []];
+  for (let i = -8; i <= SLOT_NC + 8; i++) for (const side of [-1, 1]) {
+    const s = i / SLOT_NC, p = slotAt(s), n = nrm(s), fl = groundH(p[0], p[1]); let top = fl + 0.3;
+    for (let k = 0; k < 4; k++) { const r = slotW0(s) + 18.5 + k * 5; top = max(top, groundH(p[0] + n[0] * side * r, p[1] + n[1] * side * r)); }
+    raw[side > 0 ? 1 : 0][i + 8] = top - fl;
+  }
+  const rim = (i, side) => { const a = raw[side > 0 ? 1 : 0]; let t = 0; for (let k = -6; k <= 6; k++) t += a[clamp(i + 8 + k, 0, a.length - 1)]; return t / 13; };
+  for (let i = 0; i <= SLOT_NC; i++) { SLOT_RIM[i] = rim(i, -1); SLOT_RIM[SLOT_NC + 1 + i] = rim(i, 1); }
+  // world position of wall point (column i, row j) on one side
+  const P = (i, j, side) => {
+    const s = i / SLOT_NC, p = slotAt(s), n = nrm(s), fl = groundH(p[0], p[1]), Hh = rim(i, side), body = SLOT_NR - 4;
+    let h, w;
+    if (j <= body) { h = -0.8 + (Hh + 0.8) * (j / body) ** 1.5; w = slotHW(s, h, side, Hh); }
+    else { const k = (j - body) / 4; h = Hh + 0.25 * sin(k * PI) - (j === SLOT_NR ? 1.5 : 0); w = mix(slotHW(s, Hh, side, Hh), slotW0(s) + 19.5, k); }
+    return [p[0] + n[0] * side * w, fl + h, p[1] + n[1] * side * w, clamp(h / Hh, 0, 1)];
+  };
+  const SEG = 40;
+  for (let m = 0; m * SEG < SLOT_NC; m++) {
+    const cm = slotAt((m + 0.5) * SEG / SLOT_NC), y0 = groundH(cm[0], cm[1]);
+    beginMesh();
+    for (const side of [-1, 1]) {
+      const base = MV.length / VS;
+      for (let i = 0; i <= SEG; i++) for (let j = 0; j <= SLOT_NR; j++) {
+        const I = m * SEG + i, p = P(I, j, side), a = P(I - 1, j, side), b = P(I + 1, j, side), c = P(I, max(j - 1, 0), side), d = P(I, min(j + 1, SLOT_NR), side);
+        const n = norm3(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [d[0] - c[0], d[1] - c[1], d[2] - c[2]])), f = side > 0 ? -1 : 1;
+        vert(p[0] - cm[0], p[1] - y0, p[2] - cm[1], n[0] * f, n[1] * f, n[2] * f, M_ROCK, 0, 0.3 + 0.7 * p[3] ** 1.5, 0);
+        if (i < SEG && j < SLOT_NR) { const q = base + i * (SLOT_NR + 1) + j; MI.push(q, q + 1, q + SLOT_NR + 1, q + 1, q + SLOT_NR + 2, q + SLOT_NR + 1); }
+      }
+    }
+    endMesh('slot' + m); put('slot' + m, cm[0], y0, cm[1], 1, quat(0));
+  }
+}

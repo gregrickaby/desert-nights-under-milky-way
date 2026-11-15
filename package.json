@@ -1,0 +1,16 @@
+{
+  "name": "desert-nights-under-milky-way",
+  "private": true,
+  "description": "A desert night under the Milky Way, made by code and rendered with WebGPU",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:readable": "node build.mjs --readable",
+    "build:dev": "node build.mjs --dev",
+    "verify": "node tools/verify.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "puppeteer-core": "^24.0.0"
+  }
+}

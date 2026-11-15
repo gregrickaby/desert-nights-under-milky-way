@@ -1,0 +1,56 @@
+Build a real-time desert night scene that runs in the browser: a dark-sky viewing area in the American Southwest under the Milky Way. It only needs to look and sound beautiful and let me fly a free camera through it with a flashlight.
+
+PRIORITIES (in this order when they conflict)
+1. Visual quality
+2. Stable frame pacing at the target spec
+3. Small bundle size
+
+CONSTRAINTS
+- No Three.js/Babylon.js or other engines. No audio libraries.
+- WebGPU rendered. Web Audio for sound.
+- Everything procedural: no texture, model or audio files. Deliverable is a single self-contained index.html. Report minified size.
+- Zero per-frame JS allocations (no GC stutter). Preallocate all buffers, including audio: build a fixed voice pool at init and never create AudioNodes after that.
+
+TARGET
+- Windows 11 25H2, Chrome 157, RTX 5070 Ti, Ryzen 7800X3D, 180 Hz monitor
+- 2560×1440 at full resolution. GPU frame time ≤ 11 ms average, no frame > 16.7 ms during a scripted 60 s fly-through.
+
+SCENE
+- Sky: moonless, Bortle 1. Milky Way arching overhead with a bright galactic core, dark dust lanes and colored star clouds. Dense starfield with varied brightness and color temperature, gentle twinkle near the horizon, faint green airglow, zodiacal light and an occasional meteor or satellite.
+- Lighting: starlight only, plus the flashlight. Night-adapted look: cool blue-grey ambient, readable silhouettes against the sky, no crushed blacks. Dark gradients must not band (dither them).
+- Rock formations in the style of Utah and the Colorado Plateau: layered sandstone buttes and mesas, hoodoos, natural arches, a balanced rock, slickrock domes and a slot canyon you can fly into. Red, orange and cream strata, desert varnish streaks, erosion detail that holds up under the flashlight.
+- Ground: sand, gravel, cryptobiotic crust and dry washes. Vegetation: Joshua trees, sagebrush, yucca, cholla and creosote, swaying slightly in gusts.
+- Critters: kit foxes, jackrabbits, kangaroo rats, a great horned owl on a snag, moths, scorpions. Their eyes give off eyeshine (retroreflection) only when the flashlight hits them, tinted per species. They move, pause, look at the light and flee if you get close.
+- Flashlight: F toggles it. A soft cone with a hot center and a falloff ring, slight beam texture, dust motes caught in the beam, and correct shadows from rocks and plants. U switches to a UV mode where scorpions fluoresce cyan-green.
+- Set pieces: a rusted 1950s pickup half-buried in sand, a weathered windmill over a stock tank, and a petroglyph panel on a canyon wall. One arch frames the galactic core from the starting area.
+- World: bounded, but the boundaries can't be visible from the starting area. Distant mesas and a faint horizon glow hide the edge.
+
+EASTER EGGS (added after the original brief; keep them, but out of the verification renders)
+- A grey alien visitor that pops up from behind cover (the truck, the petroglyph panel, rocks, the slot canyon) when you come near its hiding place, or right in front of you if you never find one. It stares for a couple of seconds, then ducks away, with a jump-scare sting.
+- A very tall, thin figure that stands just outside your view. When you turn and look straight at it, its eyes catch the light, it holds your gaze for a moment with a sting, then it's gone.
+- A UFO that sometimes hangs over the far twin buttes for a few seconds, with its own hum, then leaves in a hurry.
+- Each one appears on its own timer, only near the ground and never in the menu or camera modes.
+
+AUDIO (procedural, spatialized, starts on the first click)
+- Bed: low wind that rises in gusts, sand hiss, distant wind through the rocks.
+- Insects: cricket and katydid chorus that varies by area and goes quiet near you.
+- Animals: coyote yips and howls far off, owl hoots from the snag, a poorwill call, an occasional rattlesnake rattle near rocks, and scurrying in brush when critters flee.
+- Positional with HRTF panning, distance attenuation and some canyon reverb in the slot canyon. No clicks, no clipping, no obvious loops.
+
+VR (added after the original brief)
+- An "Enter VR" button in the menu, shown only when the browser reports an immersive-vr headset. WebXR, no libraries.
+- Stereo rendering at the headset's native per-eye resolution, with each eye's own off-axis projection. Same scene, lighting, sky and post as the desktop view.
+- WebGPU can't present to a headset directly yet, so render both eyes side by side into the WebGPU canvas, copy it into a WebGL2 texture and blit each half into the XRWebGLLayer framebuffer.
+- Room-scale head movement, blocked by rock. Left stick moves where you look, right stick snap-turns 30° and moves up/down, grip or stick click goes faster. The flashlight is in the right hand and points where the controller points. Right trigger flashlight, left trigger UV, A/X next viewpoint (recenters you), B/Y mute.
+- No camera, guided flight or benchmark in VR. Audio follows the head. Zero per-frame allocations beyond the objects the WebXR API itself returns. Leaving VR returns to the menu.
+- Needs a secure context (HTTPS or localhost).
+
+CONTROLS
+WASD move, mouse look (pointer lock), Q/E up/down, Shift to accelerate, F flashlight, U UV mode, M mute.
+
+VERIFICATION
+- Visual critic: a separate subagent that sees ONLY your renders, never your code or reasoning. Give it 6 fixed camera poses rendered at 2560×1440 in GPU-accelerated Chrome: at least 2 looking up at the sky, 2 with the flashlight on critters showing eyeshine, 1 inside the slot canyon and 1 in UV mode. Also give it a short recording of the fly-through to catch shimmer, aliasing, popping, star flicker and banding. It returns prioritized, concrete defects. Iterate until it reports nothing above "minor".
+- Audio: record 60 s of output during the fly-through. Report peak level, any clipping, and a spectrogram image. The critic checks the spectrogram for clicks, dropouts and repeating patterns.
+- Performance: GPU timestamp queries plus a frame-time log from the scripted fly-through, with the flashlight on for at least half of it. Report average, 99th percentile and max.
+
+DONE WHEN: all three verification gates pass. Deliver index.html, the bundle size, the perf report, the audio report and the critic's final review.

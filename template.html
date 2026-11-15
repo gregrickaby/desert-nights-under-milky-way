@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desert Nights Under the Milky Way</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#d8dde6;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#c{position:fixed;inset:0;width:100%;height:100%;transition:filter .5s}
+.menu #c{filter:blur(7px) brightness(.7)}
+.ov{position:fixed;inset:0;display:none}
+#menu{flex-direction:column;box-sizing:border-box;padding:clamp(28px,7vh,84px) clamp(22px,7vw,128px) clamp(24px,5vh,56px);overflow:auto;background:linear-gradient(100deg,rgba(3,4,10,.74),rgba(3,4,10,.38) 42%,rgba(3,4,10,0) 72%),linear-gradient(rgba(3,4,10,0) 52%,rgba(3,4,10,.82))}
+.menu #menu{display:flex}
+.hero{margin:auto 0;max-width:760px}
+h1{font:400 clamp(46px,7.4vw,108px)/.94 "Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;letter-spacing:-.012em;margin:0;color:#f4efe5;text-shadow:0 0 48px rgba(170,195,255,.18)}
+h1 small{display:flex;align-items:center;gap:16px;font:500 clamp(11px,1vw,13px)/1 system-ui,sans-serif;letter-spacing:.42em;text-transform:uppercase;color:#cfae7c;margin-top:26px}
+h1 small::before{content:"";width:44px;height:1px;background:currentColor;opacity:.7}
+#load{margin-top:44px;min-height:22px;color:#a9b6cc;font-size:14px;letter-spacing:.03em;white-space:pre-line;display:flex;align-items:center;gap:12px}
+#load::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:#cfae7c;box-shadow:0 0 10px #cfae7c;animation:pulse 1.4s ease-in-out infinite}
+.acts{margin-top:44px;display:flex;gap:14px;flex-wrap:wrap}
+#menu button{font:600 12.5px/1 system-ui,sans-serif;letter-spacing:.24em;text-transform:uppercase;color:#17130d;background:#efe5d3;border:0;border-radius:3px;padding:17px 28px 17px 30px;cursor:pointer;transition:background .25s,box-shadow .25s,color .25s}
+#menu button:hover{background:#fff8ec;box-shadow:0 0 36px rgba(240,215,170,.28)}
+#menu button:focus-visible{outline:1px solid #efe5d3;outline-offset:4px}
+#go::after{content:"\2192";display:inline-block;margin-left:14px;letter-spacing:0;transition:transform .25s}
+#go:hover::after{transform:translateX(4px)}
+#menu #vr{background:transparent;color:#efe5d3;box-shadow:inset 0 0 0 1px rgba(239,229,211,.42)}
+#menu #vr:hover{background:rgba(239,229,211,.1)}
+#go,#vr,.vrrow{display:none}
+.ready #go,.ready.xr #vr{display:inline-block}
+.xr .vrrow{display:block}
+.ready #load{display:none}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:22px 36px;margin:28px 0 0;padding-top:26px;border-top:1px solid rgba(220,226,240,.14);max-width:1180px;font-size:13px;color:#aab4c6}
+.keys dt{font:600 10.5px/1 system-ui,sans-serif;letter-spacing:.24em;text-transform:uppercase;color:#cfae7c;margin-bottom:12px}
+.keys dd{margin:0;line-height:2.05}
+.vrrow{grid-column:1/-1}
+kbd{display:inline-block;min-width:22px;box-sizing:border-box;text-align:center;font:500 11px/20px ui-monospace,Menlo,Consolas,monospace;padding:0 6px;margin-right:3px;border-radius:4px;color:#e9edf5;background:rgba(230,236,250,.08);box-shadow:inset 0 0 0 1px rgba(230,236,250,.16),inset 0 -2px 0 rgba(0,0,0,.35)}
+kbd+kbd{margin-left:-1px}
+.hero>*,.keys{animation:rise 1.1s cubic-bezier(.2,.7,.2,1) both}
+.hero>:nth-child(2){animation-delay:.12s}.hero>:nth-child(3){animation-delay:.2s}.keys{animation-delay:.32s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.hero>*,.keys,#load::before{animation:none}}
+.err #load{color:#ffb4a0;max-width:640px}
+.err #load::before{display:none}
+.err .keys,.err #go,.err #vr{display:none}
+#hud{position:fixed;left:12px;top:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;color:#9fe0b0;text-shadow:0 0 3px #000;pointer-events:none}
+#tip{position:fixed;left:0;right:0;bottom:26px;text-align:center;color:#c8d2e4;text-shadow:0 0 6px #000;opacity:0;transition:opacity 1.2s;pointer-events:none;letter-spacing:.06em}
+#tip.on{opacity:.9}
+/* camera */
+.cam #cam{display:block;pointer-events:none}
+.mask{position:absolute;top:0;bottom:0;background:#000}
+#fr{position:absolute;top:0;bottom:0;border:1px solid rgba(255,255,255,.28);box-sizing:border-box}
+#fr i{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px;border:1px solid rgba(255,255,255,.5);box-sizing:border-box}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;padding:10px 8px 12px;background:linear-gradient(transparent,rgba(0,0,0,.75));font:15px ui-monospace,Menlo,Consolas,monospace;color:#f2f2f2}
+#bar span{padding:3px 12px;border-radius:5px;border:1px solid transparent;white-space:nowrap}
+#bar span b{display:block;font:10px system-ui,sans-serif;letter-spacing:.14em;color:#9aa;text-transform:uppercase}
+#bar span.sel{border-color:#ffb43c;color:#ffcf7a}
+#top{position:absolute;left:0;right:0;top:0;padding:10px 0;text-align:center;font:12px ui-monospace,Menlo,Consolas,monospace;color:#ddd;background:linear-gradient(rgba(0,0,0,.6),transparent)}
+#mtr{color:#ffcf7a}
+.expo #expo{display:flex;align-items:center;justify-content:center;flex-direction:column;background:#000;font:15px ui-monospace,Menlo,Consolas,monospace;color:#c33}
+#prog{width:240px;height:2px;background:#300;margin-top:14px}
+#prog i{display:block;height:100%;width:0;background:#c33}
+.rev #rev{display:flex;align-items:center;justify-content:center;flex-direction:column;background:#050506}
+#shot{max-width:92vw;max-height:78vh;box-shadow:0 0 0 1px #333,0 10px 60px #000}
+#exif{margin-top:12px;font:13px ui-monospace,Menlo,Consolas,monospace;color:#ccc;display:flex;gap:18px;align-items:center}
+#hist{width:160px;height:48px;background:#111;border:1px solid #333}
+#exif em{font-style:normal;color:#889}
+</style>
+</head>
+<body class="menu">
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="tip"></div>
+<div id="cam" class="ov">
+  <div class="mask" id="ml" style="left:0"></div><div class="mask" id="mr" style="right:0"></div>
+  <div id="fr"><i></i></div>
+  <div id="top">16mm F1.8 &nbsp;·&nbsp; <span id="mtr"></span> &nbsp;·&nbsp; ←→ select &nbsp; ↑↓ change &nbsp; Space shoot &nbsp; C put the camera away</div>
+  <div id="bar"></div>
+</div>
+<div id="expo" class="ov"><div id="et"></div><div id="prog"><i></i></div></div>
+<div id="rev" class="ov">
+  <canvas id="shot"></canvas>
+  <div id="exif"><canvas id="hist" width="160" height="48"></canvas><span id="ex"></span><em>S save &nbsp;·&nbsp; Space back to the camera</em></div>
+</div>
+<div id="menu" class="ov">
+  <div class="hero">
+    <h1>Desert Nights<small>under the Milky Way</small></h1>
+    <div id="load">Building the desert…</div>
+    <div class="acts"><button id="go">Step outside</button><button id="vr">Enter VR</button></div>
+  </div>
+  <dl class="keys">
+    <div><dt>Move</dt><dd>Mouse to look<br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk<br><kbd>E</kbd><kbd>Q</kbd> up / down &nbsp;<kbd>Shift</kbd> faster</dd></div>
+    <div><dt>Flashlight</dt><dd><kbd>F</kbd> on / off<br><kbd>U</kbd> ultraviolet<br><kbd>R</kbd> red</dd></div>
+    <div><dt>Camera</dt><dd><kbd>C</kbd> raise the camera<br><kbd>Space</kbd> take a photo</dd></div>
+    <div><dt>Viewpoints</dt><dd><kbd>1</kbd>–<kbd>6</kbd> jump to a view<br><kbd>G</kbd> guided flight</dd></div>
+    <div><dt>Other</dt><dd><kbd>M</kbd> mute &nbsp;<kbd>H</kbd> stats<br><kbd>B</kbd> benchmark &nbsp;<kbd>Esc</kbd> menu</dd></div>
+    <div class="vrrow"><dt>VR</dt><dd>Left stick move &nbsp;·&nbsp; right stick turn, up / down &nbsp;·&nbsp; grip faster &nbsp;·&nbsp; right trigger flashlight &nbsp;·&nbsp; left trigger white / ultraviolet / red &nbsp;·&nbsp; <kbd>A</kbd><kbd>X</kbd> next viewpoint &nbsp;·&nbsp; <kbd>B</kbd><kbd>Y</kbd> mute</dd></div>
+  </dl>
+</div>
+<script>
+/*SCRIPT*/
+</script>
+</body>
+</html>
