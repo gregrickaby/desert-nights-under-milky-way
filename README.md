@@ -8,7 +8,7 @@ Everything is made by code, with no engine or library: WebGPU for the picture, W
 
 The engine is being rebuilt from scratch. The aim is a scene that looks like a photograph, using the newest WebGPU features. It will have three detail settings: High for current desktop GPUs at 120 fps, Medium for Apple Silicon Macs like the M1 Max at 60 fps, and Low for recent iPhones in Safari. Each renders sharp at the screen's own resolution and uses HDR on displays that support it, such as the MacBook Pro's XDR screen. The rebuild will be a static site with baked, regenerable assets instead of one HTML file.
 
-Until it catches up, the original version below still works as described.
+Until it catches up, the original version below still works as described. The new engine lives in [`engine`](engine). It has no build step: run `node tools/serve.mjs` from the project root and open `http://localhost:8080/engine/` in a current Chrome or Safari.
 
 ## Try it
 
