@@ -1,6 +1,6 @@
 // Drives dev.html in Chrome and saves renders, photos, the audio report and the benchmark to verification.
 //   node tools/verify.mjs smoke | views | fly | photos | audio [scare|fx] | bench | pose x y z lx ly lz light name
-// Build dev.html first: npm run build:dev
+// Build dev.html first: npm run build:dev. PAGE=engine runs the new engine instead (QUERY=?tier=low and so on).
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,7 +20,14 @@ const errors = [];
 page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || m.type() === 'warning') { errors.push(t); console.log(`[${m.type()}] ${t.slice(0, 1500)}`); } });
 page.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror] ' + e.message); });
 const t0 = Date.now();
-await page.goto(pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href);
+// PAGE=engine serves the new engine over http for the run; anything else is a file next to the repo root
+let server = null, url;
+if (process.env.PAGE === 'engine') {
+  const { serve } = await import('./serve.mjs');
+  server = await serve(0);
+  url = `http://127.0.0.1:${server.address().port}/engine/${process.env.QUERY || ''}`;
+} else url = pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href;
+await page.goto(url);
 try { await page.waitForFunction(() => document.body.classList.contains('ready') || document.body.classList.contains('err'), { timeout: 120000 }); } catch { console.log('timeout waiting for load'); }
 const state = await page.evaluate(() => ({ cls: document.body.className, load: document.getElementById('load').textContent, info: window.dn?.info() }));
 console.log(`loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`, JSON.stringify(state));
@@ -41,7 +48,7 @@ try {
   if (cmd === 'pose') save(`${arg[7] || 'pose'}.png`, await page.evaluate((a, w, h) => dn.pose(...a, w, h), arg.slice(0, 7).map(Number), ...SZ));
   if (cmd === 'fly') {
     const times = arg.length ? arg.map(Number) : [2, 7, 12, 16, 22, 27, 31, 36, 41, 46, 50, 54, 57, 59.5];
-    for (const t of times) { const f = await page.evaluate((t, n, w, h) => dn.fly(t, n, w, h), t, process.env.SEQ ? 3 : 1, ...SZ); if (f.length > 1) { save(`seq-${t}-frame-crop.png`, await crop(f[0], SZ[0] / 4, SZ[1] / 4, SZ[0] / 2, SZ[1] / 2)); save(`seq-${t}-diff-x8.png`, await diff(f[0], f[1])); } else save(`fly-${String(t).padStart(4, '0')}.png`, f[0]); }
+    for (const t of times) { const f = await page.evaluate((t, n, w, h, hold) => dn.fly(t, n, w, h, hold), t, process.env.SEQ ? 3 : 1, ...SZ, !!process.env.HOLD); if (f.length > 1) { save(`seq-${t}-frame-crop.png`, await crop(f[0], SZ[0] / 4, SZ[1] / 4, SZ[0] / 2, SZ[1] / 2)); save(`seq-${t}-diff-x8.png`, await diff(f[0], f[1])); } else save(`fly-${String(t).padStart(4, '0')}.png`, f[0]); }
   }
   if (cmd === 'photos') {
     // shutter, aperture, ISO, white balance, sensor, tracker (indices into the option lists in photo.js)
@@ -57,7 +64,9 @@ try {
     save(pre + '-spectrogram.png', r.spectrogram); if (r.wav) save(pre + '.wav', r.wav); delete r.spectrogram; delete r.wav;
     writeFileSync(path.join(out, pre + '-report.json'), JSON.stringify(r, null, 2)); console.log(r);
   }
-  if (cmd === 'bench') { const r = await page.evaluate(() => dn.bench()); r.gpuInfo = state.info; writeFileSync(path.join(out, 'perf-report.json'), JSON.stringify(r, null, 2)); console.log(JSON.stringify(r, null, 2)); }
+  // bench [seconds [t]]: t holds the loop's pose at t seconds
+  if (cmd === 'bench') { const r = await page.evaluate((a) => dn.bench(a[0], a[1]), arg.map(Number)); r.gpuInfo = state.info; writeFileSync(path.join(out, 'perf-report.json'), JSON.stringify(r, null, 2)); console.log(JSON.stringify(r, null, 2)); }
 } catch (e) { console.log('FAILED: ' + e.message); }
 console.log(`${errors.length} console errors/warnings`);
 await browser.close();
+server?.close();
