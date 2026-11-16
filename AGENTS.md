@@ -4,7 +4,7 @@ A desert night under the Milky Way, rendered in real time in the browser. The go
 
 ## Direction
 
-The project started as a one-file procedural demo in the spirit of [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean), and kept that project's limits: one HTML file, no asset files, a small bundle. Those limits are gone. The engine is being rebuilt to push current WebGPU as far as it goes.
+The project started as a one-file procedural demo in the spirit of [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean), and kept that project's limits: one HTML file, no asset files, a small bundle. Those limits are gone. The new engine pushes current WebGPU as far as it goes.
 
 [prompt.txt](prompt.txt) is the original brief. Its scene, sound, critters, easter eggs, camera and VR sections still describe what the place contains. Its constraints section no longer applies.
 
@@ -49,9 +49,9 @@ Each target holds through the 60 s scripted fly-through, with the flashlight on 
 - Anything thin or small (spines, grass, fur, stars) must be stable in motion. Temporal anti-aliasing is part of the renderer, not an option.
 - Audio: build the graph at init and reuse pooled voices. No `AudioNode` creation per event. Heavy synthesis goes in an AudioWorklet.
 
-## Rebuild status
+## Engine status
 
-The rebuild is under way in `engine/`. Until the new engine matches the old one, the old engine stays in place and keeps working:
+The new engine is under way in `engine/`. Until the new engine matches the old one, the old engine stays in place and keeps working:
 
 - `src/`, `template.html`, `build.mjs`: the legacy engine. It follows the old constraints and builds into the single file `index.html`. Fix it only if something breaks. Don't add features.
 - `engine/`: the new engine, plain ES modules and WGSL with no build step. Serve the project root with `node tools/serve.mjs` and open `/engine/`.
@@ -108,6 +108,8 @@ npm run check
 `npm run check` is the fast check for the new engine. It type-checks `engine/` (plain JS with JSDoc types, `checkJs` in `tsconfig.json`, no emitted output) and runs the unit tests in `test/`. Both must pass.
 
 `npm run build` builds the legacy `index.html` and must also finish without errors. `npm run build:dev` writes `dev.html` for verification.
+
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it.
 
 The engine stays plain JavaScript served as-is, with no compile step. Add JSDoc types where inference falls short; don't convert files to TypeScript.
 

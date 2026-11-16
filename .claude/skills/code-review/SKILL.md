@@ -33,7 +33,7 @@ Check for:
 - **Correctness:** boundary inputs (zero-length vectors, empty instance lists, the first and last frame, a resize or HDR display switch mid-session), and whether a unit test pins the risky CPU-side boundary.
 - **Conventions:** world axes (+y up, +x west, +z north), JSDoc types where inference falls short, no TypeScript files in `engine/`, comments in short lowercase lines that say what the code does, easter eggs left in place.
 - **Legacy engine:** a change to `src/`, `template.html` or `build.mjs` that adds a feature instead of fixing a break.
-- **Docs:** `AGENTS.md`'s rebuild status and layout list, `README.md` and `prompt.txt` match what the diff does. Prose follows the `humanizer` skill.
+- **Docs:** `AGENTS.md`'s engine status and layout list, `README.md` and `prompt.txt` match what the diff does. Prose follows the `humanizer` skill.
 - **Leftovers:** meshes, shaders, includes, uniforms, `window.dn` hooks or tests nothing references after the diff (grep for the name). Delete them.
 
 Tag each finding:
