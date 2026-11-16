@@ -7,7 +7,7 @@ description: Commit the working tree as small conventional commits, one per logi
 
 Group the uncommitted work into micro commits, push the branch, and open a pull request. Runs in this session right after `code-review`: you already know the diff, so don't re-read it, review it again, or run the checks again. If `code-review` hasn't run on the current diff, run it first.
 
-The repo has no CI yet, so nothing gates a merge. Open the pull request and leave the merge to the owner.
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every pull request to `main`. Open the pull request and leave the merge to the owner.
 
 ## Steps
 
