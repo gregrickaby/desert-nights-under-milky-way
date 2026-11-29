@@ -71,28 +71,40 @@ function mkSound(ac) {
   for (let i = 0; i < 6; i++) src(i & 1 ? field : trill, rr(0.9, 1.15), BQ('lowpass', 5200, 0.5, G(i & 1 ? 0.5 : 0.75, N(StereoPannerNode, { pan: (i / 5 * 2 - 1) * 0.8 }, chorus))));
   const NV = 6, cg = [], cp = [], cSpot = new Int32Array(NV).fill(-1), cHush = new Float32Array(NV), spotUsed = new Uint8Array(SPOTS.cricket.length);
   for (let i = 0; i < NV; i++) { cp[i] = pan([0, -500, 0], 2.2, 1.3, bus); cg[i] = G(0, cp[i]); src([field, katy, field, trill, field, katy][i], rr(0.9, 1.1), cg[i]); }
-  // pooled voices: oscillator -> filter -> envelope -> air -> panner
-  // jit wanders the pitch by that many cents (slow drift plus a faster flutter); breath mixes in noise around bf
+  // pooled voices, built like a throat: two vocal-fold oscillators that beat slightly against each other, jitter in pitch and
+  // shimmer in level, through the throat's resonances (fm: freq, Q, dB), a lowpass, then the envelope, air and panner.
+  // o.frequency and o.detune are the shared pitch (Hz) and bend (cents) of both folds; breath is noise that follows the pitch
+  // at track times its frequency, and nb is a click or chiff of noise around nbf that the caller strikes with hit()
   const harm = (...a) => ac.createPeriodicWave(new Float32Array(a.length + 1), new Float32Array([0, ...a]));
-  const voice = (wave, filt, f, Q, p, ref, jit, breath, bf) => {
-    const pn = pan(p, ref, 1, bus), g = G(0, pn), o = N(OscillatorNode, typeof wave == 'string' ? { type: wave, frequency: 300 } : { periodicWave: wave, frequency: 300 }, BQ(filt, f, Q, g));
-    if (jit) { src(wob, rr(0.5, 0.9), G(jit, o.detune)); src(wob, rr(5, 8), G(jit * 0.4, o.detune)); }
-    if (breath) src(white, rr(0.8, 1.2), BQ('bandpass', bf, 1, G(breath, g)));
-    return { o, g, pn };
+  const voice = ({ wave, f, Q = 0.5, p, ref, jit, shim, breath, track, fm = [], nbf, rough = 7 }) => {
+    const pn = pan(p, ref, 1, bus), g = G(0, pn), am = G(1, g), m = N(ConstantSourceNode, { offset: 300 }), md = N(ConstantSourceNode, { offset: 0 });
+    let x = BQ('lowpass', f, Q, am);
+    for (let i = fm.length - 1; i >= 0; i--) x = N(BiquadFilterNode, { type: 'peaking', frequency: fm[i][0], Q: fm[i][1], gain: fm[i][2] }, x);
+    for (let k = 0; k < 2; k++) {
+      const o = N(OscillatorNode, { periodicWave: wave, frequency: 0, detune: k ? rough * rr(0.8, 1.2) : 0 }, G(k ? 0.15 : 0.85, x));
+      m.connect(o.frequency); md.connect(o.detune);
+      if (jit) { src(wob, rr(0.5, 0.9), G(jit, o.detune)); src(wob, rr(5, 8), G(jit * 0.4, o.detune)); }
+    }
+    if (shim) src(wob, rr(4, 6), G(shim, am.gain));
+    if (breath) { const bp = BQ('bandpass', 0, 1.6, G(breath, g)); m.connect(G(track, bp.frequency)); md.connect(bp.detune); src(white, rr(0.8, 1.2), bp); }
+    let nb = null; if (nbf) { nb = G(0, pn); src(white, rr(0.9, 1.1), BQ('bandpass', nbf, 0.7, nb)); }
+    return { o: { frequency: m.offset, detune: md.offset }, g, pn, nb: nb && nb.gain };
   };
   // coyotes: five of them, each a near-pure tone (a recorded pack shows the octave about 10 dB down and little above it),
-  // held steady with only a slight wander, a little breath, a breathy click of its own, and a send to the mesa echoes
+  // each with its own throat size, held steady with only a slight wander, a little breath, a breathy click of its own,
+  // and a send to the mesa echoes
   const cwav = harm(1, 0.3, 0.05, 0.012);
   const coy = [[-270, 8, -110], [-310, 8, -50], [-225, 8, -190], [-292, 9, -150], [-248, 8, -78]].map((p) => {
-    const v = voice(cwav, 'lowpass', 3800, 0.5, p, 55, 6, 0.025, 1500 * rr(0.9, 1.1)), nb = G(0, v.pn);
-    src(white, rr(0.9, 1.1), BQ('bandpass', 2600, 0.7, nb)); v.nb = nb.gain; v.g.connect(G(0.06, echoIn)); return v;
+    const z = rr(0.88, 1.12), v = voice({ wave: cwav, f: 3800, p, ref: 55, nbf: 2600, jit: 6, shim: 0.07, breath: 0.025, track: 2.2, fm: [[800 * z, 4, 4], [2100 * z, 3, 3], [3500 * z, 3, 2]], rough: 6 });
+    v.g.connect(G(0.06, echoIn)); return v;
   });
-  // great horned owls: soft, almost pure hoots (a recording shows the octave 40 dB down) with a faint breath;
-  // the second one answers from farther off
+  // great horned owls: soft, almost pure hoots (a recording shows the octave 40 dB down) with a faint breath and a hollow
+  // chest resonance; the second one answers from farther off
   const owlW = harm(1, 0.012, 0.005);
-  const owl = voice(owlW, 'lowpass', 700, 0.6, owlPos, 5, 6, 0.018, 380), owl2 = voice(owlW, 'lowpass', 820, 0.6, [-190, groundH(-190, 40) + 7, 40], 8, 6, 0.018, 440);
+  const owl = voice({ wave: owlW, f: 700, Q: 0.6, p: owlPos, ref: 5, jit: 5, shim: 0.05, breath: 0.018, track: 1.2, fm: [[300, 2.5, 3], [640, 3, 1.5]], nbf: 600, rough: 3 });
+  const owl2 = voice({ wave: owlW, f: 820, Q: 0.6, p: [-190, groundH(-190, 40) + 7, 40], ref: 8, jit: 5, shim: 0.05, breath: 0.018, track: 1.18, fm: [[360, 2.5, 3], [760, 3, 1.5]], nbf: 650, rough: 3 });
   owl.g.connect(G(0.03, echoIn)); owl2.g.connect(G(0.05, echoIn));
-  const pw = voice(harm(1, 0.015, 0.004), 'lowpass', 4000, 0.5, [95, 6, 130], 22, 5, 0.008, 2500); pw.g.connect(G(0.04, echoIn));
+  const pw = voice({ wave: harm(1, 0.015, 0.004), f: 4000, p: [95, 6, 130], ref: 22, jit: 5, shim: 0.04, breath: 0.008, track: 1.7, rough: 4 }); pw.g.connect(G(0.04, echoIn));
   // the windmill: a dry bearing squeals in stick-slip judders through the steel's resonances; the pump rod clanks and the tower rings
   const slip = nbuf(3, (d, n) => { for (let s = 0; s < n;) { const L = round(sr / rr(28, 60)), a = rr(0.3, 1); for (let i = 0; i < L && s + i < n; i++) d[s + i] = a * exp(-i / L * 5); s += L; } });
   const mP = pan([PLACE.mill[0], groundH(...PLACE.mill) + 9.3, PLACE.mill[1]], 6, 1, bus), mG = G(0, mP), mAM = G(0.3, mG), mO = osc('sawtooth', 600);
@@ -230,8 +242,10 @@ function mkSound(ac) {
   };
   // the owl's phrase as recorded: hoo, hoo-hoo-o-o (a quavering note, about 11 wobbles a second), hooo, hooo. returns its end
   const owlCall = (v, t, f, vol) => {
-    const p = v.o.frequency, g = v.g.gain; p.cancelScheduledValues(t); g.cancelScheduledValues(t);
+    const p = v.o.frequency, g = v.g.gain; p.cancelScheduledValues(t); g.cancelScheduledValues(t); v.nb.cancelScheduledValues(t);
+    hit(v.nb, t, 0.1 * vol, 0.02);
     t = hootArc(p, g, t, f, 0.12 * rr(0.9, 1.1), 0.85 * vol) + rr(0.22, 0.3);
+    hit(v.nb, t, 0.08 * vol, 0.02);
     t = hootArc(p, g, t, f, 0.09 * rr(0.9, 1.1), 0.9 * vol) + rr(0.03, 0.05);
     const nq = 3 + (rnd() < 0.5 ? 1 : 0), q = rr(0.085, 0.095), a = 0.9 * vol;
     g.setValueAtTime(0, t); p.setValueAtTime(f * 0.96, t);
@@ -241,8 +255,9 @@ function mkSound(ac) {
       g.linearRampToValueAtTime(ak, u + q * 0.45); g.linearRampToValueAtTime(ak * 0.25, u + q);
     }
     t += nq * q; g.linearRampToValueAtTime(0, t + 0.03); p.exponentialRampToValueAtTime(f * 0.88, t + 0.03);
-    t = hootLong(p, g, t + rr(0.55, 0.7), f, 0.4 * rr(0.9, 1.1), vol);
-    return hootLong(p, g, t + rr(0.32, 0.42), f, 0.25 * rr(0.9, 1.1), 0.85 * vol);
+    t += rr(0.55, 0.7); hit(v.nb, t, 0.1 * vol, 0.02);
+    t = hootLong(p, g, t, f, 0.4 * rr(0.9, 1.1), vol); t += rr(0.32, 0.42); hit(v.nb, t, 0.08 * vol, 0.02);
+    return hootLong(p, g, t, f, 0.25 * rr(0.9, 1.1), 0.85 * vol);
   };
   // one turn of the windmill: the bearing squeals, and half a turn later the pump rod usually clanks and the steel rings
   const creak = (t, k, turn) => {
