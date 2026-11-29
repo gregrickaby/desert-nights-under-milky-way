@@ -6,7 +6,7 @@ A desert night under the Milky Way, rendered in real time in the browser. The go
 
 The project is a one-file procedural demo in the spirit of [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean). [prompt.txt](prompt.txt) is the original brief and still describes what the place contains: scene, sound, critters, easter eggs, camera and VR.
 
-The current work raises fidelity inside the single file. A multi-file WebGPU rewrite was tried and dropped; its source is in git history at `2b51a14` under `engine/`. Port ideas and code from it into `src/` when they help: the physical-unit sky and star catalogue, the great horned owl and the grass tufts. Its deferred-only passes (GTAO, contact shadows, TAAU) don't fit the forward renderer.
+The current work raises fidelity inside the single file. A multi-file WebGPU rewrite was tried and dropped; its source is in git history at `2b51a14` under `engine/`. Port ideas and code from it into `src/` when they help: the physical-unit sky and star catalogue and the grass tufts. Its deferred-only passes (GTAO, contact shadows, TAAU) don't fit the forward renderer.
 
 ## Hard rules
 
