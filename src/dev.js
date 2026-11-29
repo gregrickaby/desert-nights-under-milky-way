@@ -97,14 +97,11 @@ gpu.addEventListener('uncapturederror', (e) => console.error('GPU: ' + e.error.m
       }
       g.putImageData(img, 0, 0);
       const db = (v) => +(20 * Math.log10(v + 1e-12)).toFixed(2);
-      let wav = null;
-      if (scare || fx) {
-        const v = new DataView(new ArrayBuffer(44 + n * 4)), w = (o, str) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, str.charCodeAt(i)); };
-        w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
-        v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
-        for (let i = 0; i < n; i++) for (let c = 0; c < 2; c++) v.setInt16(44 + i * 4 + c * 2, clamp(ch[c][i], -1, 1) * 32767, true);
-        wav = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(new Blob([v.buffer], { type: 'audio/wav' })); });
-      }
+      const v = new DataView(new ArrayBuffer(44 + n * 4)), w = (o, str) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+      v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+      for (let i = 0; i < n; i++) for (let c = 0; c < 2; c++) v.setInt16(44 + i * 4 + c * 2, clamp(ch[c][i], -1, 1) * 32767, true);
+      const wav = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(new Blob([v.buffer], { type: 'audio/wav' })); });
       return { wav, seconds: T, sampleRate: sr, peak: +peak.toFixed(4), peakDb: db(peak), rmsDb: db(sqrt(sum / (2 * n))), clippedSamples: clipped, largestSampleJump: +jump.toFixed(4), spectrogram: c.toDataURL('image/png') };
     },
   };

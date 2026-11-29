@@ -55,7 +55,7 @@ try {
   if (cmd === 'dbg') { await page.evaluate(() => dn.view(2, 1280, 720)); console.log(JSON.stringify(await page.evaluate(() => dn.dbg()))); }
   if (cmd === 'eggs') for (const k of [0, 1, 2]) save(`egg-${k}.png`, await page.evaluate((k) => dn.egg(k), k));
   if (cmd === 'audio') {
-    // audio scare: the jump-scare cues instead of the flight; audio fx: every effect in turn; both saved as a wav to listen to
+    // audio: the flight; audio scare: the jump-scare cues; audio fx: every effect in turn; each saved as a wav to listen to
     const m = ['scare', 'fx'].includes(arg[0]) ? arg[0] : '', pre = m ? 'audio-' + m : 'audio', r = await page.evaluate((m) => dn.audio(m), m);
     save(pre + '-spectrogram.png', r.spectrogram); if (r.wav) save(pre + '.wav', r.wav); delete r.spectrogram; delete r.wav;
     writeFileSync(path.join(out, pre + '-report.json'), JSON.stringify(r, null, 2)); console.log(r);
