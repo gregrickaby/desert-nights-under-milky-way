@@ -4,7 +4,7 @@
 
 An American Southwest desert night that you can walk and fly through in your browser. There's no moon, just sandstone, hoodoos, Joshua trees and cholla under the Milky Way. You carry a flashlight, animals' eyes shine back at you, and a camera lets you take long exposures of the sky.
 
-Everything is made by code. There's no engine, library or asset file: WebGPU draws the picture and Web Audio makes the sound.
+WebGPU draws the picture and Web Audio makes the sound. Code generates everything else too, with no engine, library or asset files.
 
 Try it at [gregrickaby.github.io/desert-nights-under-milky-way](https://gregrickaby.github.io/desert-nights-under-milky-way/).
 
@@ -12,12 +12,10 @@ You need a browser with WebGPU: a current Chrome or Edge on desktop, or Safari o
 
 ## Two versions
 
-The repo holds two engines.
-
 - The original, at the [site root](https://gregrickaby.github.io/desert-nights-under-milky-way/). It's complete: the whole scene, sound, animals, the camera, easter eggs and VR, in one self-contained HTML file.
-- The new engine, at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/). It's a rewrite that aims for a frame you could mistake for a photograph. It's a work in progress. So far it has the sky, the terrain, a cholla garden, a Joshua tree grove with grass and brush, and a great horned owl.
+- The new engine, at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/). This rewrite, still in progress, aims for frames you could mistake for photographs. So far it has the sky, the terrain, a cholla garden, a Joshua tree grove with grass and brush, and a great horned owl.
 
-The original stays in place until the new engine covers everything it does, and then it will be removed.
+Once the new engine covers everything the original does, the original goes away.
 
 ## The original
 
@@ -45,7 +43,7 @@ The ground and the rock walls are solid. You pass through plants, loose rocks, t
 - The Milky Way with its bright core, dust lanes and star clouds. About nine thousand bright stars twinkle near the horizon. There's green airglow, zodiacal light, and now and then a meteor or a satellite.
 - Layered sandstone: mesas and buttes, an arch that frames the galactic core from where you start, a balanced rock, hoodoo gardens and a slot canyon you can fly through.
 - Joshua trees, sagebrush, yucca, cholla and creosote that move in the gusts.
-- Kit foxes, jackrabbits, kangaroo rats, a great horned owl on a dead snag, coyotes that keep their distance, moths and scorpions. Their eyes shine only when the flashlight hits them, each animal in its own colour. Animals stop and look at the light, and run if you come close.
+- Kit foxes, jackrabbits, kangaroo rats, a great horned owl on a dead snag, coyotes that keep their distance, moths and scorpions. Their eyes shine only when the flashlight hits them, each animal in its own color. Animals stop and look at the light, and run if you come close.
 - A half-buried 1950s pickup, a windmill over a stock tank that mirrors the stars, and a petroglyph panel at the foot of the east mesa.
 - Under ultraviolet light the scorpions glow cyan-green and a few pebbles fluoresce.
 - A few things that aren't on any species list. Sweep the flashlight behind rocks and the old truck, glance over your shoulder now and then, and watch the sky above the twin buttes. Turn the sound up.
@@ -129,17 +127,17 @@ Then open `http://localhost:8080/` for the original or `http://localhost:8080/en
 
 ## Project layout
 
-| Path                           | What's inside                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ |
-| [`engine`](engine)             | The new engine: plain ES modules and WGSL shaders, served as they are                            |
-| [`engine/shaders`](engine/shaders) | One WGSL file per render pass                                                                |
-| [`test`](test)                 | Unit tests for the new engine's CPU code: math, the world layout, scene building, the plants and the owl |
-| [`src`](src)                   | The original engine's source. [`src/world.js`](src/world.js) is a good place to start             |
-| [`template.html`](template.html), [`build.mjs`](build.mjs) | Build the original into one `index.html`                             |
-| [`tools`](tools)               | The dev server and the verification script                                                        |
-| [`docs`](docs)                   | The README screenshot: `npm run build:dev`, then `node tools/verify.mjs views 0`                           |
-| [`prompt.txt`](prompt.txt)     | The original brief the project started from                                                       |
-| [`AGENTS.md`](AGENTS.md)       | The project's rules and engine status, written for coding agents and useful for people too        |
+| Path | What's inside |
+| --- | --- |
+| [`engine`](engine) | The new engine: plain ES modules and WGSL shaders, served as they are |
+| [`engine/shaders`](engine/shaders) | One WGSL file per render pass |
+| [`test`](test) | Unit tests for the new engine's CPU code: math, the world layout, scene building, the plants and the owl |
+| [`src`](src) | The original engine's source. Start with [`src/world.js`](src/world.js) |
+| [`template.html`](template.html), [`build.mjs`](build.mjs) | Build the original into one `index.html` |
+| [`tools`](tools) | The dev server and the verification script |
+| [`docs`](docs) | The README screenshot. To render it again, run `npm run build:dev`, then `node tools/verify.mjs views 0` |
+| [`prompt.txt`](prompt.txt) | The brief the project started from |
+| [`AGENTS.md`](AGENTS.md) | The project's rules and engine status. It's written for coding agents, but people can read it too |
 
 Each push to `main` runs the checks and deploys the site to GitHub Pages.
 
