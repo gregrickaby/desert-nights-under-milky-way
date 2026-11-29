@@ -40,8 +40,8 @@ const diff = (a, b) => page.evaluate(async (a, b) => {
 const SZ = process.env.SIZE ? process.env.SIZE.split('x').map(Number) : [2560, 1440];
 try {
   if (state.cls.includes('err')) throw Error('page failed to start');
-  if (cmd === 'views') for (const i of (arg.length ? arg.map(Number) : [0, 1, 2, 3, 4, 5])) { const u = await page.evaluate((i, w, h) => dn.view(i, w, h), i, ...SZ); save(`view${i + 1}.png`, u); if (process.env.CROP) save(`view${i + 1}-crop.png`, await crop(u, SZ[0] / 4, SZ[1] / 4, SZ[0] / 2, SZ[1] / 2)); }
-  if (cmd === 'pose') save(`${arg[7] || 'pose'}.png`, await page.evaluate((a, w, h) => dn.pose(...a, w, h), arg.slice(0, 7).map(Number), ...SZ));
+  if (cmd === 'views') for (const i of (arg.length ? arg.map(Number) : [0, 1, 2, 3, 4, 5])) { const u = await page.evaluate((i, w, h) => dn.view(i, w, h), i, ...SZ); save(`view${i + 1}.png`, u); console.log(`view${i + 1} eye`, JSON.stringify(await page.evaluate(() => dn.expo()))); if (process.env.CROP) save(`view${i + 1}-crop.png`, await crop(u, SZ[0] / 4, SZ[1] / 4, SZ[0] / 2, SZ[1] / 2)); }
+  if (cmd === 'pose') { save(`${arg[7] || 'pose'}.png`, await page.evaluate((a, w, h) => dn.pose(...a, w, h), arg.slice(0, 7).map(Number), ...SZ)); console.log('eye', JSON.stringify(await page.evaluate(() => dn.expo()))); }
   if (cmd === 'fly') {
     const times = arg.length ? arg.map(Number) : [2, 7, 12, 16, 22, 27, 31, 36, 41, 46, 50, 54, 57, 59.5];
     for (const t of times) { const f = await page.evaluate((t, n, w, h, hold) => dn.fly(t, n, w, h, hold), t, process.env.SEQ ? 3 : 1, ...SZ, !!process.env.HOLD); if (f.length > 1) { save(`seq-${t}-frame-crop.png`, await crop(f[0], SZ[0] / 4, SZ[1] / 4, SZ[0] / 2, SZ[1] / 2)); save(`seq-${t}-diff-x8.png`, await diff(f[0], f[1])); } else save(`fly-${String(t).padStart(4, '0')}.png`, f[0]); }

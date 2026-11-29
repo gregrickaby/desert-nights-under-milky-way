@@ -62,11 +62,10 @@ const xrFrame = (now, xf) => {
     let d = F[YAW] - F[LYAW]; d -= round(d / TAU) * TAU; const k = 1 - exp(-dt * 14); F[LYAW] += d * k; F[LPIT] += (F[PIT] - F[LPIT]) * k;
     F[LHX] = F[CX] + CB[0] * 0.13 - CB[3] * 0.15 + CB[6] * 0.1; F[LHY] = F[CY] + CB[1] * 0.13 - CB[4] * 0.15 + CB[7] * 0.1; F[LHZ] = F[CZ] + CB[2] * 0.13 - CB[5] * 0.15 + CB[8] * 0.1;
   }
-  F[ADAPT] += ((light && !lamp ? 0.45 : 1) - F[ADAPT]) * (1 - exp(-dt * (light ? 2.5 : 0.22)));
   simulate(dt); turnOwl();
   // each eye is its own submit, so it can reuse the main uniforms and targets; the second eye reuses the shadow map
   const hx = F[CX], hy = F[CY], hz = F[CZ], tv = ctx.getCurrentTexture().createView();
-  PF[0] = EXPO * F[ADAPT]; PF[1] = 0; PF[2] = (F[TIME] * 60) % 1000; PF[3] = 0; PF[7] = rw / vrW;
+  PF[0] = EXPO; PF[1] = 0; PF[2] = (F[TIME] * 60) % 1000; PF[3] = 0; PF[7] = rw / vrW;
   for (let i = 0; i < nv; i++) {
     const v = views[i], em = v.transform.matrix, pr = v.projectionMatrix, last = i === nv - 1;
     rotY(em[0], em[1], em[2]); EB[0] = V3[0]; EB[1] = V3[1]; EB[2] = V3[2];
@@ -78,7 +77,7 @@ const xrFrame = (now, xf) => {
     buildLists(light && i === 0);
     const enc = gpu.createCommandEncoder();
     if (hasTS) mainPass.timestampWrites = i === 0 && !light ? mainTS : undefined;
-    drawScene(enc, mainPass, PMS, bgMain, bgShMain, i > 0); glare(enc);
+    drawScene(enc, mainPass, PMS, bgMain, bgShMain, i > 0); glare(enc); if (i === 0) meter(enc);
     PF[8] = i * vrW; gpu.queue.writeBuffer(postU, 0, PF);
     vrPass.colorAttachments[0].view = tv; vrPass.colorAttachments[0].loadOp = i ? 'load' : 'clear'; vrPass.timestampWrites = last ? postPass.timestampWrites : undefined;
     const ps = enc.beginRenderPass(vrPass); ps.setViewport(i * vrW, 0, vrW, vrH, 0, 1); ps.setPipeline(postPipe); ps.setBindGroup(0, postBG); ps.draw(3); ps.end();

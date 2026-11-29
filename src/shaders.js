@@ -707,15 +707,19 @@ struct U { a: vec4f, wb: vec4f, o: vec4f };  // exposure, 0 eye / 1 viewfinder, 
 @group(0) @binding(1) var hdrT: texture_2d<f32>;
 @group(0) @binding(2) var ls: sampler;
 @group(0) @binding(3) var glareT: texture_2d<f32>;
+// the eye's metered adaptation, written by SH_EXPO this frame
+@group(0) @binding(4) var<storage, read> ex: array<f32>;
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx)*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
 fn srgbDecode(e: vec3f) -> vec3f { return select(pow((e + .055)/1.055, vec3f(2.4)), e/12.92, e <= vec3f(.04045)); }
 @fragment fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   // 1 is sdr white; on hdr the highlights may rise to P
   let P = u.o.y;
   let uv = (fc.xy - vec2f(u.o.x, 0.))*u.wb.w/vec2f(textureDimensions(hdrT));
-  var c = textureSampleLevel(hdrT, ls, uv, 0.).rgb*u.a.x;
+  // the eye scales its exposure by what it has adapted to; the viewfinder uses the camera's
+  let k = u.a.x*select(1., ex[0], u.a.y < .5);
+  var c = textureSampleLevel(hdrT, ls, uv, 0.).rgb*k;
   // the glare chain holds six blur levels summed
-  let gl = textureSampleLevel(glareT, ls, uv, 0.).rgb*(u.a.x/6.);
+  let gl = textureSampleLevel(glareT, ls, uv, 0.).rgb*(k/6.);
   if (u.a.y < .5) {
     // the eye scatters a little light around anything bright
     c = mix(c, gl, .022);
@@ -755,6 +759,68 @@ fn srgbDecode(e: vec3f) -> vec3f { return select(pow((e + .055)/1.055, vec3f(2.4
   if (u.o.z < 1.5) { return vec4f(e + n/1023., 1.); }
   // a canvas that wants linear light gets what the display would have decoded, dithered before decoding
   return vec4f(srgbDecode(max(e + n/1023., vec3f(0.))), 1.);
+}`;
+
+// ---- the eye adapts: meter the frame and ease towards the exposure it asks for ----
+// a centre-weighted log-luminance histogram of the exposed scene; the 60th to 97th percentile sets the key,
+// and the 99th is held under the shoulder so a lit subject keeps its texture. the goal is capped at 1,
+// the night exposure, so darkness is never brightened. it darkens fast and recovers slowly, like an eye
+const SH_EXPO = /*wgsl*/`
+struct U { a: vec4f };  // dt, snap, scene exposure, unused
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var hdrT: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> hist: array<atomic<u32>, 256>;
+@group(0) @binding(3) var<storage, read_write> ex: array<f32>;
+const LMIN = -20.; const LMAX = 8.;
+const KEY = .1; const HIGH = .32; const LO = .1;
+var<workgroup> lh: array<atomic<u32>, 256>;
+var<workgroup> wc: array<f32, 256>;
+// every second pixel on each axis is enough
+@compute @workgroup_size(16, 16)
+fn histogram(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_index) li: u32) {
+  atomicStore(&lh[li], 0u);
+  workgroupBarrier();
+  let d = textureDimensions(hdrT); let p = g.xy*2u;
+  if (all(p < d)) {
+    // dark adaptation is the rods' doing, so meter what they see; the red lamp barely moves them
+    let Y = dot(textureLoad(hdrT, vec2i(p), 0).rgb, vec3f(.05, .55, .40))*u.a.z;
+    var b = 0u;
+    if (Y > 1e-9) { b = u32(clamp((log2(Y) - LMIN)/(LMAX - LMIN)*254. + 1., 1., 255.)); }
+    // the centre of the view counts up to four times as much
+    let c = (vec2f(p) + .5)/vec2f(d) - .5;
+    atomicAdd(&lh[b], 1u + u32(3.*exp(-dot(c, c)*8.) + .5));
+  }
+  workgroupBarrier();
+  let n = atomicLoad(&lh[li]);
+  if (n > 0u) { atomicAdd(&hist[li], n); }
+}
+@compute @workgroup_size(256)
+fn adapt(@builtin(local_invocation_index) li: u32) {
+  wc[li] = f32(atomicLoad(&hist[li]));
+  atomicStore(&hist[li], 0u);
+  workgroupBarrier();
+  if (li > 0u) { return; }
+  var tot = 0.;
+  for (var b = 0u; b < 256u; b++) { tot += wc[b]; }
+  let lo = tot*.6; let hi = tot*.97;
+  var acc = 0.; var sum = 0.; var cnt = 0.; var top = LMIN;
+  for (var b = 0u; b < 256u; b++) {
+    let n = wc[b];
+    // the part of this bin inside the metering band
+    let t = max(min(acc + n, hi) - max(acc, lo), 0.);
+    let lg = select(LMIN, LMIN + (f32(b) - .5)/254.*(LMAX - LMIN), b > 0u);
+    sum += t*lg; cnt += t;
+    if (acc < tot*.99 && acc + n >= tot*.99) { top = lg; }
+    acc += n;
+  }
+  let avg = exp2(sum/max(cnt, 1.));
+  let want = min(KEY/avg, HIGH/exp2(top));
+  let goal = clamp(want, LO, 1.);
+  let cur = ex[0];
+  let tau = select(.4, 4.5, goal > cur);
+  var nx = exp2(mix(log2(cur), log2(goal), 1. - exp(-u.a.x/tau)));
+  if (u.a.y > .5) { nx = goal; }
+  ex[0] = nx; ex[1] = want; ex[2] = avg; ex[3] = exp2(top);
 }`;
 
 // ---- long exposure: add one sub-frame to the running sum ----

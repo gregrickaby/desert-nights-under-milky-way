@@ -261,11 +261,18 @@ const bgShMain = gpu.createBindGroup({ layout: BGL_SHG, entries: [{ binding: 0, 
 const terrBG = (t) => gpu.createBindGroup({ layout: BGL_TERR, entries: [{ binding: 0, resource: { buffer: t.u } }, { binding: 1, resource: t.h.createView() }, { binding: 2, resource: t.nm.createView() }, { binding: 3, resource: t.m.createView() }] });
 const bgTin = terrBG(TIN), bgTfar = terrBG(TFAR);
 const postU = ubuf(12), PF = new Float32Array(12);
+// the eye's metering: histogram, adapted exposure (now, goal, key luminance, 99th percentile) and its uniforms
+const exMod = shader(SH_EXPO), histPipe = gpu.createComputePipeline({ layout: 'auto', compute: { module: exMod, entryPoint: 'histogram' } });
+const adaptPipe = gpu.createComputePipeline({ layout: 'auto', compute: { module: exMod, entryPoint: 'adapt' } });
+const histBuf = gpu.createBuffer({ size: 1024, usage: BU.STORAGE }), exBuf = buf(new Float32Array([1, 1, 0, 0]), BU.STORAGE | BU.COPY_SRC);
+const exU = ubuf(4), EXU = new Float32Array(4), exPass = {};
+const adaptBG = gpu.createBindGroup({ layout: adaptPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: exU } }, { binding: 2, resource: { buffer: histBuf } }, { binding: 3, resource: { buffer: exBuf } }] });
+let histBG, exSnap = 0;
 
 // ---- frame state: every per-frame number lives in one Float64Array, so the frame loop allocates nothing ----
 let fi = 0;
 const CX = fi++, CY = fi++, CZ = fi++, YAW = fi++, PIT = fi++, VX = fi++, VY = fi++, VZ = fi++, MXA = fi++, MYA = fi++, TIME = fi++, LAST = fi++, DT = fi++,
-  SKYT = fi++, ADAPT = fi++, GUST = fi++, WINDT = fi++, WHEEL = fi++, LYAW = fi++, LPIT = fi++, FLT = fi++, GPUMS = fi++, EMA = fi++, TANY = fi++, SPEED = fi++, FLEEX = fi++, FLEEZ = fi++, FLEET = fi++,
+  SKYT = fi++, GUST = fi++, WINDT = fi++, WHEEL = fi++, LYAW = fi++, LPIT = fi++, FLT = fi++, GPUMS = fi++, EMA = fi++, TANY = fi++, SPEED = fi++, FLEEX = fi++, FLEEZ = fi++, FLEET = fi++,
   VYAW = fi++, HX = fi++, HY = fi++, HZ = fi++, AXF = fi++, AXS = fi++, AXU = fi++, AXB = fi++, LHX = fi++, LHY = fi++, LHZ = fi++;
 const F = new Float64Array(fi);
 // camera basis (right, up, forward), flashlight basis, scratch matrices
@@ -283,7 +290,7 @@ const EXPO = 0.6, FOVT = tan(31 * DEG), CAMT = 12 / 16;
 // since the web can't query the real one. ?sdr forces sdr
 const HDR_PEAK = 4, QS = new URLSearchParams(location.search), hdrQ = matchMedia('(dynamic-range: high)');
 let outPeak = 1, outLinear = false, outProbe = -1;
-const postBind = () => gpu.createBindGroup({ layout: postPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: postU } }, { binding: 1, resource: hdrV }, { binding: 2, resource: linS }, { binding: 3, resource: glV0 }] });
+const postBind = () => gpu.createBindGroup({ layout: postPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: postU } }, { binding: 1, resource: hdrV }, { binding: 2, resource: linS }, { binding: 3, resource: glV0 }, { binding: 4, resource: { buffer: exBuf } }] });
 // how the browser reads a float canvas: one cleared to 0.5 is read back through a 2d canvas.
 // about 128 means srgb-encoded values, about 188 linear ones. ?linear or ?encoded forces it
 try {
@@ -346,6 +353,7 @@ const resize = () => {
     }
   }
   glV0 = gv[0]; postBG = postBind();
+  histBG = gpu.createBindGroup({ layout: histPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: exU } }, { binding: 1, resource: hdrV }, { binding: 2, resource: { buffer: histBuf } }] });
   mainPass.colorAttachments[0].view = msColorV; mainPass.colorAttachments[0].resolveTarget = hdrV; mainPass.depthStencilAttachment.view = msDepthV;
 };
 let fixedSize = false, fixedW = 2560, fixedH = 1440;
@@ -508,6 +516,14 @@ let onGpuTime = (ms) => {};
 if (hasTS) { shadowPass.timestampWrites = { querySet: qs, beginningOfPassWriteIndex: 0 }; postPass.timestampWrites = { querySet: qs, endOfPassWriteIndex: 1 }; }
 const mainTS = hasTS ? { querySet: qs, beginningOfPassWriteIndex: 0 } : undefined;
 
+// meter the resolved scene and adapt the eye to it; a snap jumps straight to the goal
+const meter = (enc) => {
+  EXU[0] = min(F[DT], 0.25); EXU[1] = exSnap > 0 ? 1 : 0; EXU[2] = EXPO; if (exSnap > 0) exSnap--;
+  gpu.queue.writeBuffer(exU, 0, EXU);
+  const cp = enc.beginComputePass(exPass);
+  cp.setPipeline(histPipe); cp.setBindGroup(0, histBG); cp.dispatchWorkgroups(ceil(rw / 32), ceil(rh / 32));
+  cp.setPipeline(adaptPipe); cp.setBindGroup(0, adaptBG); cp.dispatchWorkgroups(1); cp.end();
+};
 // blur the resolved scene down the glare chain and add it back up
 const glare = (enc) => {
   for (let i = 0; i < GLN; i++) { const ps = enc.beginRenderPass(glDn[i]); ps.setPipeline(glDown); ps.setBindGroup(0, glDnBG[i]); ps.draw(3); ps.end(); }
@@ -524,8 +540,8 @@ let render = () => {
   buildLists(light);
   const enc = gpu.createCommandEncoder();
   if (hasTS) mainPass.timestampWrites = light ? undefined : mainTS;
-  drawScene(enc, mainPass, PMS, bgMain, bgShMain); glare(enc);
-  PF[0] = cam ? camExposure() : EXPO * F[ADAPT]; PF[1] = cam ? 1 : 0; PF[2] = (F[TIME] * 60) % 1000; PF[3] = cam ? camGrain() : 0;
+  drawScene(enc, mainPass, PMS, bgMain, bgShMain); glare(enc); meter(enc);
+  PF[0] = cam ? camExposure() : EXPO; PF[1] = cam ? 1 : 0; PF[2] = (F[TIME] * 60) % 1000; PF[3] = cam ? camGrain() : 0;
   if (cam) camWB(PF, 4); PF[7] = rw / W; PF[8] = 0;
   gpu.queue.writeBuffer(postU, 0, PF);
   postPass.colorAttachments[0].view = ctx.getCurrentTexture().createView();
@@ -554,7 +570,7 @@ const goView = (i) => {
   F[CX] = v[0]; F[CZ] = v[2]; F[CY] = gy(v[0], v[2], v[1]);
   const dx = v[3] - v[0], dy = gy(v[3], v[5], v[4]) - F[CY], dz = v[5] - v[2];
   F[YAW] = F[LYAW] = atan2(-dx, -dz); F[PIT] = F[LPIT] = atan2(dy, hypot(dx, dz));
-  F[VX] = F[VY] = F[VZ] = 0; vrC = 1; light = v[6] ? 1 : 0; lamp = v[6] > 1 ? v[6] - 1 : 0; F[ADAPT] = light && !lamp ? 0.45 : 1;
+  F[VX] = F[VY] = F[VZ] = 0; vrC = 1; light = v[6] ? 1 : 0; lamp = v[6] > 1 ? v[6] - 1 : 0; exSnap = 2;
   stage(i);
 };
 // time, position, look-at for the flight; built once the ground is known
@@ -734,8 +750,6 @@ const frame = (now) => {
     // the flashlight follows the view with a little lag, like a hand
     if (!flying) { let d = F[YAW] - F[LYAW]; d -= round(d / TAU) * TAU; const k = 1 - exp(-dt * 14); F[LYAW] += d * k; F[LPIT] += (F[PIT] - F[LPIT]) * k; }
   } else if (mode === 2) { F[LYAW] -= F[MXA] * 0.0022; F[LPIT] = clamp(F[LPIT] - F[MYA] * 0.0022, -1.5, 1.5); F[MXA] = F[MYA] = 0; }
-  // eyes adapt: the beam costs night vision at once, and it comes back slowly
-  F[ADAPT] += ((light && !lamp ? 0.45 : 1) - F[ADAPT]) * (1 - exp(-dt * (light ? 2.5 : 0.22)));
   simulate(dt); turnOwl();
   if (mode === 2) exposeStep(); else if (mode < 2) render();
   onFrame(dtr);
