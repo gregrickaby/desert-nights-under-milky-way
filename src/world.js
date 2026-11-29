@@ -318,7 +318,7 @@ function dropCholla() {
 // shapes 0 to 3 are old many-armed trees, 4 an unbranched young spike and 5 a young tree with its first fork
 const JT_NV = 6, JT_AROUND = [24, 12, 6], JT_STEP = [0.06, 0.16, 0.45];
 // bark plates are about JT_CELL m across the branch; JT_ASPECT, JT_FADE and the leaf counts are in shaders.js
-const JT_CELL = 0.06;
+const JT_CELL = 0.07;
 // a point at model height y gives JT_SWAY * y * y metres per unit of gust
 const JT_SWAY = 0.004;
 // per tree: position, scale, orientation, seed, shape, bark tint, fade distance
@@ -341,7 +341,7 @@ function jtSkeleton(v) {
   // flare: the radius a branch starts at, easing down to rad, so a fork swells out of its parent; d0: the direction
   // it leaves in, turning towards d over the first stretch, so a fork has no kink
   const grow = (p, d, rad, len, depth, flare = rad, d0 = d) => {
-    const n = max(3, ceil(len / 0.08)), pts = [[p[0], p[1], p[2], flare * (depth === 0 ? 1.45 : 1)]];
+    const n = max(3, ceil(len / 0.08)), pts = [[p[0], p[1], p[2], flare * (depth === 0 ? 1.9 : 1)]];
     const rEnd = rad * (depth === 0 ? 0.82 : 0.9), wob = r() * TAU, bend = 0.1 + 0.4 * r();
     let q = p, dd = d0;
     for (let k = 1; k <= n; k++) {
@@ -354,7 +354,7 @@ function jtSkeleton(v) {
       q = jtAdd(q, dd, len / n);
       const f = min(1, t * len / max(0.25, rad * 3));
       // the trunk flares into its roots over its first metre
-      const root = depth === 0 ? 1 + 0.6 * max(0, 1 - t * len / 0.9) ** 2 : 1;
+      const root = depth === 0 ? 1 + 0.9 * max(0, 1 - t * len / 1.1) ** 2.5 : 1;
       pts.push([q[0], q[1], q[2], mix(mix(flare, rad, f * f * (3 - 2 * f)), rEnd, t) * root]);
     }
     chains.push(pts);
@@ -381,20 +381,24 @@ function jtSkeleton(v) {
   return { chains, tips };
 }
 // the wood's shape around its centre line, relative to the radius: slow swellings and pinches, a few big burls,
-// broad lumps, and at full detail the stubs of old leaf bases in loose spiral rows and shallow lengthwise ridges
-const jtBark = (phi, s, seed, rad, lv) => {
+// broad lumps, and at full detail the stubs of old leaf bases in loose spiral rows and shallow lengthwise ridges.
+// the trunk spreads into three uneven root lobes over its first metre, and its ridges run deeper. the coarsest wood
+// has too few sides for lobes and takes their mean
+const jtBark = (phi, s, seed, rad, lv, trunk) => {
   const swell = 0.09 * sin(s * 1.7 + seed) + 0.05 * sin(s * 4.1 + seed * 3);
   const lump = 0.08 * sin(phi * 2 + 1.7 * sin(s * 0.9 + seed)) * sin(s * 2.3 + phi + seed) + 0.05 * sin(phi * 3 + s * 1.7 + seed * 2);
   const burl = 0.3 * max(0, sin(phi + seed * 1.3) * sin(s * 1.9 + seed * 0.7)) ** 10;
-  if (lv) return swell + lump + burl - 0.03;
+  const base = trunk ? max(0, 1 - s / 1.1) ** 2 : 0;
+  const lobe = base * (lv > 1 ? 0.06 : 0.6 * max(0, sin(phi * 3 + seed + 0.5 * sin(phi + seed))) ** 1.5 + (lv ? 0 : 0.08 * sin(phi * 5 + seed * 2)) - 0.1);
+  if (lv) return swell + lump + burl + lobe - 0.03;
   const ridge = abs(sin(phi * (5 + floor(rad * 20)) * 0.5 + 0.6 * sin(s * 1.9 + seed))) ** 0.5;
   const stub = max(0, sin(phi * 7 + s * 9 + seed) * sin(s * 26 - phi * 3 + seed * 2)) ** 8;
-  return swell + lump + burl + 0.04 * ridge + 0.06 * stub - 0.05;
+  return swell + lump + burl + lobe + (trunk ? 0.08 : 0.04) * ridge + 0.06 * stub - 0.05;
 };
 // one bark tube along a chain at detail lv, with frames carried along it without twisting and a cone over the end.
 // the plate uv rides in the vertex: plates around in the material's fraction, plates along in the mode's, and the
 // branch's plate count in the ao's whole part
-function jtTube(pts, lv, seed) {
+function jtTube(pts, lv, seed, trunk) {
   const around = JT_AROUND[lv], step = JT_STEP[lv], seg = [], ring = [];
   let len = 0;
   for (let i = 1; i < pts.length; i++) { const l = hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); seg.push(l); len += l; }
@@ -412,12 +416,12 @@ function jtTube(pts, lv, seed) {
   const P = ring.map((g) => {
     const row = [];
     for (let j = 0; j <= around; j++) {
-      const phi = (j / around) * TAU, rr_ = g.r * (1 + jtBark(phi, g.s, seed, g.r, lv)), c = cos(phi), sn = sin(phi);
+      const phi = (j / around) * TAU, rr_ = g.r * (1 + jtBark(phi, g.s, seed, g.r, lv, trunk)), c = cos(phi), sn = sin(phi);
       row.push([g.p[0] + (g.u[0] * c + g.w[0] * sn) * rr_, g.p[1] + (g.u[1] * c + g.w[1] * sn) * rr_, g.p[2] + (g.u[2] * c + g.w[2] * sn) * rr_]);
     }
     return row;
   });
-  const nc = min(63, max(6, round(TAU * pts[0][3] / JT_CELL))), pv = 1 / (JT_CELL * JT_ASPECT), v0 = (seed * 37) % 600;
+  const nc = min(63, max(6, round(TAU * pts[pts.length >> 1][3] / JT_CELL))), pv = 1 / (JT_CELL * JT_ASPECT), v0 = (seed * 37) % 600;
   // a vertex with its plate uv; ao darkens the foot of the trunk
   const jv = (p, n, u, v) => vert(p[0], p[1], p[2], n[0], n[1], n[2], M_JBARK + 0.45 * u / 64, JT_SWAY * max(p[1], 0) ** 2, nc + 0.98 * (0.55 + 0.45 * sstep(-0.3, 1.2, p[1])), 4 + 0.45 * v / 1024);
   const ids = [];
@@ -453,7 +457,7 @@ function buildJoshua() {
     let rx = 0, ry = 0;
     for (const c of chains) for (const p of c) { rx = max(rx, hypot(p[0], p[2])); ry = max(ry, p[1]); }
     JT_BOX.push(rx + 0.8, ry + 0.8);
-    for (let lv = 0; lv < 3; lv++) { beginMesh(); chains.forEach((pts, i) => jtTube(pts, lv, v * 13 + i * 2.7)); endMesh('jwood' + lv + v); }
+    for (let lv = 0; lv < 3; lv++) { beginMesh(); chains.forEach((pts, i) => jtTube(pts, lv, v * 13 + i * 2.7, i === 0)); endMesh('jwood' + lv + v); }
   }
 }
 // a placed tree takes the same single random draw as put(), so nothing else moves; the rest comes from its own

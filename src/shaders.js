@@ -31,7 +31,7 @@ const CJ_AROUND = 12, CJ_ROW = 0.0095, CJ_TWIST = 0.17, CJ_TUB = 0.0022, CJ_TUBW
 const CJ_MAXA = (round(max(...CJ_LEN) / CJ_ROW) - 1) * CJ_AROUND;
 // joshua trees: bark plates are JT_ASPECT times longer than wide, trees shrink away by JT_FADE m, and each leaf
 // density has its leaves per rosette and rows along a leaf
-const JT_ASPECT = 1.6, JT_FADE = 900, JT_LEAVES = [360, 150, 60, 20], JT_ROWS = [5, 4, 3, 2];
+const JT_ASPECT = 2.4, JT_FADE = 900, JT_LEAVES = [360, 150, 60, 20], JT_ROWS = [5, 4, 3, 2];
 const f1 = (v) => (Number.isInteger(v) ? v + '.' : '' + v);
 const LAYOUT = `const NM=${MESAS.length};const MS=array<vec4f,${MESAS.length * 2}>(${MESAS.map((m) => `vec4f(${m.slice(0, 4).map(f1)}),vec4f(${f1(m[4])},${f1(m[5])},0.,0.)`)});
 const ND=${DOMES.length};const DM=array<vec4f,${DOMES.length}>(${DOMES.map((d) => `vec4f(${d.map(f1)})`)});
@@ -672,8 +672,8 @@ fn cjTub(rows: f32, t: f32, phi: f32) -> f32 {
   return .5 + .5*cos(3.14159265*min(sqrt(best)/${f1(CJ_TUBW)}, 1.));
 }
 // joshua bark on its plate uv: x counts plates around a branch of n plates, y counts them along it. corky plates in a
-// voronoi pattern split by cracks, wrapping round the branch without a seam. crack depth in metres, width in plates
-const CRACK_DEPTH = .018; const CRACK_W = .12; const BARK_ASPECT = ${f1(JT_ASPECT)};
+// voronoi pattern split by cracks, wrapping round the branch without a seam. crack depth in metres, width in plate widths
+const CRACK_DEPTH = .03; const CRACK_W = .22; const BARK_STRETCH = ${(JT_ASPECT / 0.6).toFixed(3)};
 struct Bark { h: f32, cell: vec2i, edge: f32 };
 fn bkHash(c: vec2i) -> f32 { return unit(pcg((bitcast<u32>(c.x)*1597u) ^ pcg(bitcast<u32>(c.y) + 7u))); }
 fn bkCell(c: vec2i, n: i32) -> vec2i { return vec2i(((c.x % n) + n) % n, c.y); }
@@ -682,25 +682,33 @@ fn bkPoint(c: vec2i, n: i32) -> vec2f { let k = bkCell(c, n); return vec2f(c) + 
 // height in metres at uv, the plate it lands on and the distance to that plate's edge in plate widths. the detail
 // fades to the mean as a pixel grows past a plate, so the bark never shimmers; the fine fibres go first, by fine
 fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
+  // plates are picked in a metric squashed along the wood, so they run long; a plate's nearest neighbour can then sit two
+  // rows away, so the searches look two rows up and down
   // noise read round a circle, so it wraps with the plates round the branch: the soft channel's features are a
   // quarter of the texture across, the fine one's a sixteenth. the cracks wander about a plate over a few plates;
   // a coarse mip keeps the wander smooth
   let ang = uv.x/f32(n)*6.2831853; let cs = vec2f(cos(ang), sin(ang))*f32(n);
   let w1 = textureSampleLevel(noiseT, smp, cs*.015 + vec2f(uv.y*.05, .37), 3.).r;
   let w2 = textureSampleLevel(noiseT, smp, cs.yx*.015 + vec2f(.71, uv.y*.04), 3.).r;
-  let p = uv + (vec2f(w1, w2) - .5)*1.6*(1. - fade);
-  let ip = vec2i(floor(p)); let sc = vec2f(1., BARK_ASPECT);
+  let p = uv + (vec2f(w1, w2) - .5)*vec2f(1.1, .7)*(1. - fade);
+  let ip = vec2i(floor(p)); let sc = vec2f(1., .6);
   var best = 1e9; var bc = ip; var bp = vec2f(0.);
-  for (var j = -1; j <= 1; j++) { for (var k = -1; k <= 1; k++) {
+  for (var j = -2; j <= 2; j++) { for (var k = -1; k <= 1; k++) {
     let c = ip + vec2i(k, j); let d = (bkPoint(c, n) - p)*sc; let dd = dot(d, d);
     if (dd < best) { best = dd; bc = c; bp = d; }
   } }
-  // distance to the nearest border between this plate and a neighbour
-  var edge = 1e9;
-  for (var j = -1; j <= 1; j++) { for (var k = -1; k <= 1; k++) {
+  // distance to the nearest border between this plate and a neighbour, in plate widths: a unit along the wood in the
+  // squashed metric is BARK_STRETCH plate widths. the furrows along the wood are wide; the cross cracks narrower, some
+  // barely there
+  var edge = 1e9; let ck = bkCell(bc, n);
+  for (var j = -2; j <= 2; j++) { for (var k = -1; k <= 1; k++) {
     if (k == 0 && j == 0) { continue; }
-    let d = (bkPoint(bc + vec2i(k, j), n) - p)*sc; let mm = d - bp;
-    if (dot(mm, mm) > 1e-6) { edge = min(edge, dot(.5*(bp + d), normalize(mm))); }
+    let c = bc + vec2i(k, j); let d = (bkPoint(c, n) - p)*sc; let mm = d - bp;
+    if (dot(mm, mm) > 1e-6) {
+      let u = normalize(mm); let wn = u/vec2f(1., BARK_STRETCH); let lw = length(wn);
+      let xc = abs(wn.y/lw)*(.5 + 2.*bkHash(ck + bkCell(c, n) + vec2i(57, 19)));
+      edge = min(edge, dot(.5*(bp + d), u)/lw*(1. + xc));
+    }
   } }
   var o: Bark; o.cell = bkCell(bc, n);
   // ragged plate edges, torn fibres along the cracks, and a fibrous grain stretched along the wood
@@ -773,11 +781,11 @@ fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
     // each plate its own shade and hue; the cracks hold dust and shadowed cork; the high plates weather paler
     let hue = bkHash(b.cell + vec2i(17, 29)); let val = bkHash(b.cell + vec2i(41, 3));
     let tint = mix(vec3f(.92, .95, 1.), vec3f(1.12, .95, .82), hue);
-    let crack = mix(.4, 1., smoothstep(0., CRACK_W*3., b.edge));
-    let face = .85 + .35*smoothstep(.3, .8, b.h/CRACK_DEPTH);
+    let crack = mix(.15, 1., smoothstep(0., CRACK_W*3., b.edge));
+    let face = .8 + .3*smoothstep(.3, .8, b.h/CRACK_DEPTH);
     let mott = textureSampleLevel(noiseT, smp, buv*vec2f(.11, .07), log2(max(px*28., 1.))).r;
     let plates = tint*(.6 + .5*val)*(.55 + .9*mott)*crack*face;
-    s.alb = vec3f(.085, .078, .068)*i.i2.z*mix(plates, vec3f(.85), fade)*(.85 + .3*nA.b);
+    s.alb = vec3f(.062, .054, .045)*i.i2.z*mix(plates, vec3f(.85), fade)*(.85 + .3*nA.b);
     s.n = N; s.rough = .9; s.spec = .03;
     ao *= mix(crack, 1., .5);
   } else if (m == 21) {
