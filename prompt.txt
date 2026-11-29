@@ -1,4 +1,4 @@
-Build a real-time desert night scene that runs in the browser: a dark-sky viewing area in the American Southwest under the Milky Way. It only needs to look and sound beautiful and let me fly a free camera through it with a flashlight.
+Build a real-time desert night scene that runs in the browser: a dark-sky viewing area in the American Southwest under the Milky Way. It only needs to look and sound beautiful and let the viewer fly a free camera through it with a flashlight.
 
 PRIORITIES (in this order when they conflict)
 1. Visual quality
@@ -12,8 +12,8 @@ CONSTRAINTS
 - Zero per-frame JS allocations (no GC stutter). Preallocate all buffers, including audio: build a fixed voice pool at init and never create AudioNodes after that.
 
 TARGET
-- Windows 11 25H2, Chrome 157, RTX 5070 Ti, Ryzen 7800X3D, 180 Hz monitor
-- 2560×1440 at full resolution. GPU frame time ≤ 11 ms average, no frame > 16.7 ms during a scripted 60 s fly-through.
+- A current Apple Silicon MacBook Pro, current Chrome on macOS
+- The built-in display at its native resolution. GPU frame time ≤ 14 ms average, no frame > 16.7 ms during a scripted 60 s fly-through.
 
 SCENE
 - Sky: moonless, Bortle 1. Milky Way arching overhead with a bright galactic core, dark dust lanes and colored star clouds. Dense starfield with varied brightness and color temperature, gentle twinkle near the horizon, faint green airglow, zodiacal light and an occasional meteor or satellite.
