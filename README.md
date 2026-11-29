@@ -1,5 +1,7 @@
 # Desert Nights Under the Milky Way
 
+![The Milky Way's core framed by a sandstone arch, with mesas and Joshua trees below](docs/screenshot.jpg)
+
 An American Southwest desert night that you can walk and fly through in your browser. There's no moon, just sandstone, hoodoos, Joshua trees and cholla under the Milky Way. You carry a flashlight, animals' eyes shine back at you, and a camera lets you take long exposures of the sky.
 
 Everything is made by code. There's no engine, library or asset file: WebGPU draws the picture and Web Audio makes the sound.
@@ -135,6 +137,7 @@ Then open `http://localhost:8080/` for the original or `http://localhost:8080/en
 | [`src`](src)                   | The original engine's source. [`src/world.js`](src/world.js) is a good place to start             |
 | [`template.html`](template.html), [`build.mjs`](build.mjs) | Build the original into one `index.html`                             |
 | [`tools`](tools)               | The dev server and the verification script                                                        |
+| [`docs`](docs)                   | The README screenshot: `npm run build:dev`, then `node tools/verify.mjs views 0`                           |
 | [`prompt.txt`](prompt.txt)     | The original brief the project started from                                                       |
 | [`AGENTS.md`](AGENTS.md)       | The project's rules and engine status, written for coding agents and useful for people too        |
 
