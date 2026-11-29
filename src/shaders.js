@@ -752,7 +752,11 @@ fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
     if (m == 2) { s.alb = mix(vec3f(.10, .15, .06), vec3f(.26, .30, .13), i.a.z); s.spec = .12; s.rough = .45; }
     else if (m == 3) { s.alb = vec3f(.30, .35, .29)*(.6 + .6*i.a.z); }
     else if (m == 4) { s.alb = mix(vec3f(.11, .08, .06), vec3f(.13, .19, .07), smoothstep(.5, .8, i.a.z)); s.spec = .2; s.rough = .4; }
-    else { s.alb = vec3f(.58, .47, .26)*(.5 + .6*i.a.z); }
+    else {
+      let tn = fract(i.a.w);
+      if (tn < .02) { s.alb = vec3f(.58, .47, .26)*(.5 + .6*i.a.z); }
+      else { s.alb = mix(mix(vec3f(.34, .28, .18), vec3f(.22, .20, .17), saturate((tn - .05)/.15)), vec3f(.13, .15, .08), step(.4, tn))*(.6 + .4*smoothstep(.55, .9, i.a.z)); s.rough = .7; }
+    }
     s.alb *= .8 + .4*fract(i.i2.x*7.31);
   }
   else if (m == 20) {
