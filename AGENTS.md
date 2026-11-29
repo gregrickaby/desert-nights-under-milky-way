@@ -142,3 +142,28 @@ Build `dev.html` first, then run `node tools/verify.mjs <cmd>`. For the new engi
 - Don't edit `index.html` or `dev.html` directly. They're generated.
 - Don't add runtime libraries, CDN scripts or assets that can't be regenerated from the repo.
 - Don't trade realism for download size.
+
+## Review
+
+`code-review` reads this section on top of the rules above.
+
+- Review `.js`, `.mjs`, `.wgsl`, `.json`, and Markdown. Skip `index.html`, `dev.html`, and `assets/baked/` except its bake script.
+- Frame loop: no `new`, array or object literals, closures, spread, `map`/`filter`, or template strings in the loop or anything it calls. Follow calls out of `main.js`'s loop and the renderer's per-frame code. Buffers and typed arrays are preallocated.
+- GPU-driven: culling and draw lists stay in compute with indirect draws. Flag new per-object CPU work or draw calls.
+- Shading: linear HDR in physical units, exposure from the camera model, no artistic tone curves. Thin things stay stable under TAA.
+- WGSL: shared code goes through `//#include`, world constants come from `world.js`, and bind groups and struct layouts match the JS that writes them (sizes, alignment, padding, offsets).
+- Boundaries: zero-length vectors, empty instance lists, the first and last frame, a resize or HDR display switch mid-session.
+- Legacy engine: a change to `src/`, `template.html`, or `build.mjs` that adds a feature instead of fixing a break.
+- Leftovers include meshes, shaders, includes, uniforms, and `window.dn` hooks.
+- Blockers: the page fails to load or throws, a missing feature breaks the page instead of dropping a tier, garbage in the frame loop, or a runtime dependency or unregenerable asset ships.
+- Checks: `npm run check`.
+- QA: `http://localhost:8080/engine/` (or `/dev.html` for the legacy engine). Look at the frame and the console. Don't run `tools/verify.mjs` unless asked; when the diff changes what a gate measures, name the gate and its command.
+
+## Commits
+
+`commit` reads this section.
+
+- Push to `main`. If on another branch, `git switch main` first; the uncommitted work comes along. CI runs `npm run check` and `npm run build`.
+- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`.
+- Group a WGSL change with the JS that binds or feeds it, and an engine status update in this file with the step it describes.
+- Never commit `index.html` or `dev.html` on their own; they go with the `src/` change that regenerated them.
