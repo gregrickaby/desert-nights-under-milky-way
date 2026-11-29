@@ -495,9 +495,22 @@ function buildPlants() {
   // the cholla are grown from their own seed; these draws keep the rest of the world where it was
   for (let i = 496; i--;) rnd();
   buildCholla();
-  beginMesh();
-  for (let i = 0; i < 14; i++) { const d = rdir(0.5, 0.8); blade([d[0] * 0.04, 0, d[2] * 0.04], d, rr(0.2, 0.45), 0.014, 0.7, 2, M_GRASS, 0, 0.2, 1, 0.2); }
-  endMesh('grass');
+  // bunchgrass: a tight base, inner blades upright, outer ones leaning out and arching over. the mode's fraction picks
+  // straw, grey or green, and its own seed keeps the rest of the world where it was
+  {
+    const keep = seed; seed = 4111;
+    for (let v = 0; v < 3; v++) {
+      beginMesh();
+      for (let i = 0; i < 24; i++) {
+        const f = rnd(), az = rnd() * TAU, th = 0.08 + 0.95 * f * f + 0.1 * rnd(), r = 0.05 * sqrt(f), L = rr(0.22, 0.5) * (1 - 0.3 * f);
+        const c = rnd(), tone = c > 0.9 ? 0.55 : 0.05 + 0.15 * rnd();
+        blade([cos(az) * r, 0, sin(az) * r], norm3([cos(az) * sin(th), cos(th), sin(az) * sin(th)]), L, 0.012, 0.15 + 0.9 * f, 3, M_GRASS, 0, 0.2, 1 + tone, 0.15);
+      }
+      endMesh('grass' + v);
+    }
+    seed = keep;
+    for (let i = 56; i--;) rnd();
+  }
   // a dead juniper snag
   // the snag is one smooth shape: capsules along every limb, blended so the forks have no seams
   const caps = [[0.15, 1.85, 0.06, 0.9, 2.37, 0.31, 0.085, 0.07], [0.9, 2.37, 0.31, 1.5, 2.36, 0.5, 0.07, 0.055], [1.5, 2.36, 0.5, 2.1, 2.55, 0.52, 0.055, 0.03]];
@@ -820,7 +833,7 @@ function placeWorld() {
   };
   const grove = (x, z) => sstep(0.5, 0.62, fbm3(x / 130 + 7, 3, z / 130, 3));
   grow(['sage0', 'sage1'], 9500, 170, (x, z, v) => 0.08 + v * 0.9, 0.7, 1.7);
-  grow('grass', 15000, 85, (x, z, v) => 0.15 + v * 0.6, 0.6, 1.5);
+  grow(['grass0', 'grass1', 'grass2'], 15000, 85, (x, z, v) => 0.15 + v * 0.6, 0.6, 1.5);
   grow('creosote', 2600, 260, (x, z, v) => 0.1 + (1 - v) * 0.3, 0.6, 1.25);
   grow(['yucca0', 'yucca1', 'yucca0'], 1500, 220, (x, z, v) => 0.05 + grove(x, z) * 0.5, 0.7, 1.4);
   grow('cholla', 900, 230, (x, z, v) => 0.05 + sstep(0.45, 0.6, fbm3(x / 90, 9, z / 90 + 4, 3)) * 0.7, 0.8, 1.7);
