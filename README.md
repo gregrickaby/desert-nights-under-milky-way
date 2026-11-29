@@ -142,4 +142,8 @@ Each push to `main` runs the checks and deploys the site to GitHub Pages.
 
 ## Credits
 
-The project started as a take on [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean) by Maksymilian Dendura. It kept their one-file approach until the new engine.
+Inspired by [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean) by [Maksymilian Dendura](https://github.com/Noniv).
+
+## License
+
+[MIT](LICENSE)

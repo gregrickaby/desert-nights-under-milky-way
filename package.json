@@ -1,6 +1,7 @@
 {
   "name": "desert-nights-under-milky-way",
   "private": true,
+  "license": "MIT",
   "description": "A desert night under the Milky Way, made by code and rendered with WebGPU",
   "type": "module",
   "scripts": {
