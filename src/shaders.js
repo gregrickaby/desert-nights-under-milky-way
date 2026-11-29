@@ -27,6 +27,9 @@ const CJ_LEN = [0.07, 0.095, 0.12, 0.145], CJ_BEND = [0.04, 0.07, 0.05, 0.03], C
 const CJ_AROUND = 12, CJ_ROW = 0.0095, CJ_TWIST = 0.17, CJ_TUB = 0.0022, CJ_TUBW = 0.72;
 // areole slots per joint shape: one per tubercle of the longest shape, less its neck row
 const CJ_MAXA = (round(max(...CJ_LEN) / CJ_ROW) - 1) * CJ_AROUND;
+// joshua trees: bark plates are JT_ASPECT times longer than wide, trees shrink away by JT_FADE m, and each leaf
+// density has its leaves per rosette and rows along a leaf
+const JT_ASPECT = 1.6, JT_FADE = 900, JT_LEAVES = [360, 150, 60, 20], JT_ROWS = [5, 4, 3, 2];
 const f1 = (v) => (Number.isInteger(v) ? v + '.' : '' + v);
 const LAYOUT = `const NM=${MESAS.length};const MS=array<vec4f,${MESAS.length * 2}>(${MESAS.map((m) => `vec4f(${m.slice(0, 4).map(f1)}),vec4f(${f1(m[4])},${f1(m[5])},0.,0.)`)});
 const ND=${DOMES.length};const DM=array<vec4f,${DOMES.length}>(${DOMES.map((d) => `vec4f(${d.map(f1)})`)});
@@ -225,6 +228,13 @@ struct G {
 };
 @group(0) @binding(0) var<uniform> g: G;
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
+// a joshua tree's sway where it gives k metres per unit of gust; o is the tree's foot and r its seed. the wood and the
+// leaves share it, so the rosettes stay on their branch tips
+fn treeSway(o: vec3f, r: f32, k: f32) -> vec3f {
+  let gust = (.25 + g.misc.x)*(.6 + .4*sin(dot(o.xz, vec2f(.045, .017)) - g.misc.y*.7));
+  let sw = k*gust*(.5 + .5*sin(g.misc.y*1.3 + r*6.3));
+  return vec3f(.95, 0., .3)*sw*.5 + vec3f(-.3, 0., .95)*sw*.12*sin(g.misc.y*2.3 + r*11.);
+}
 // vertex position of an instanced mesh, shared by the colour and shadow passes
 struct MP { p: vec3f, n: vec3f };
 fn meshPos(p0: vec3f, n0: vec3f, a: vec4f, i0: vec4f, i1: vec4f, i2: vec4f) -> MP {
@@ -244,6 +254,8 @@ fn meshPos(p0: vec3f, n0: vec3f, a: vec4f, i0: vec4f, i1: vec4f, i2: vec4f) -> M
     let sw = a.y*i0.w*gust*(.5 + .5*sin(g.misc.y*2.1 + i2.x*6.3 + w.x*.8 + w.y*1.7));
     w += vec3f(.95, 0., .3)*sw*.5 + vec3f(-.3, 0., .95)*sw*.12*sin(g.misc.y*3.3 + i2.x*11.);
   }
+  // joshua wood: the mode's fraction carries bark plates, not motion
+  if (floor(a.w) == 4.) { w += treeSway(i0.xyz, i2.x, a.y*i0.w); }
   var o: MP; o.p = w; o.n = qrot(i1, n); return o;
 }
 struct T { org: vec4f, flags: vec4f };  // world x, z of texel 0, metres per texel, texture size; 1 = far ring
@@ -316,10 +328,99 @@ fn jointOut(m: mat4x4f, i0: vec4f) -> bool {
 // a cylinder's cover across the ribbon, averaging 1
 fn spineCover(cov: f32, y: f32) -> f32 { return min(1., cov*1.5*(1. - y*y)); }`;
 
+// ---- joshua tree leaves, shared by the colour and shadow passes ----
+// built from one rosette per branch tip: live leaves in a golden-angle spiral, the young ones upright in the middle and
+// the old ones spread and drooping, then a skirt of dead leaves hanging back down the branch. each leaf is a v-folded
+// blade, rows of edge, fold and edge vertices along it. sparser densities keep a spread-out subset of the leaves,
+// widened to the same cover. a leaf is never narrower than a pixel; a thinner one is kept or dropped whole by the
+// share of a pixel it covers against a fixed hash, so the cover is right and holds still. group 1 binding 4 holds the
+// rosette table here, four vec4f to a rosette, and the vertex index carries the density in bits 20 and up
+const SH_LEAF = /*wgsl*/`
+const LN = array<u32, 4>(${JT_LEAVES.map((n) => n + 'u')}); const LR = array<u32, 4>(${JT_ROWS.map((n) => n + 'u')});
+const GOLDEN = 2.3999632; const LIVE_FRAC = .4; const LEAF_W = .012;
+struct Leaf { base: vec3f, d: vec3f, s: vec3f, u: vec3f, len: f32, w: f32, droop: f32, stiff: f32, ph: f32, alb: vec3f, live: f32, h: f32 };
+// leaf j of the full set in rosette id, drawn at density lod
+fn leafAt(id: u32, lod: u32, q: u32) -> Leaf {
+  var o: Leaf;
+  let r0 = areo[id*4u]; let r1 = areo[id*4u + 1u]; let r2 = areo[id*4u + 2u];
+  let nFull = LN[0]; let j = q*nFull/LN[lod];
+  // a skirt at a fork (negative shag) is all dead leaves
+  let skirt = r2.x < 0.; let shag = abs(r2.x); let size = r0.w; let rad = r2.y;
+  let nLive = select(u32(f32(nFull)*LIVE_FRAC), 0u, skirt);
+  let h0 = pcg(id*7919u + j*31u + 5u); let h1 = pcg(h0); let h2 = pcg(h1);
+  let ax = qrot(r1, vec3f(0., 1., 0.)); let t1 = qrot(r1, vec3f(1., 0., 0.)); let t2 = qrot(r1, vec3f(0., 0., 1.));
+  var radial: vec3f;
+  if (j < nLive) {
+    let f = (f32(j) + .5)/f32(nLive); let az = f32(j)*GOLDEN + r2.z*6.2831853;
+    radial = cos(az)*t1 + sin(az)*t2;
+    let th = .08 + 1.85*sqrt(f) + .15*(unit(h0) - .5);
+    o.base = r0.xyz - ax*(.1*size*f) + radial*(rad*.7);
+    o.d = normalize(ax*cos(th) + radial*sin(th));
+    o.len = (.2 + .12*unit(h1))*size*(.75 + .25*sqrt(f)); o.droop = .12*f*f; o.stiff = 1.;
+    // live leaves dull blue-green to yellow-green
+    o.alb = mix(vec3f(.05, .085, .06), vec3f(.085, .11, .05), unit(h2))*(.85 + .3*unit(pcg(h2))); o.live = 1.;
+  } else {
+    let f = (f32(j - nLive) + .5)/f32(nFull - nLive); let az = f32(j)*GOLDEN*1.13 + r2.z*3.1;
+    radial = cos(az)*t1 + sin(az)*t2;
+    // pressed back against the branch, flaring out a little at the bottom of the skirt
+    let th = 3.14159265 - .1 - .3*unit(h0)*(.2 + f);
+    o.base = r0.xyz - ax*(select(.1*size, 0., skirt) + shag*f) + radial*rad;
+    o.d = normalize(ax*cos(th) + radial*sin(th));
+    // many broken off short
+    let br = unit(pcg(h1 + 7u));
+    o.len = (.08 + .22*unit(h1))*size*select(1., .4 + .4*br, br < .35); o.droop = .04; o.stiff = .6;
+    // dead ones weathered grey to grey-brown
+    o.alb = mix(vec3f(.10, .09, .075), vec3f(.055, .05, .045), unit(h2))*(.75 + .5*unit(pcg(h2 + 3u))); o.live = 0.;
+  }
+  // a little twist about the leaf
+  let tw = (unit(pcg(h1 + 3u)) - .5)*.8;
+  let s0 = normalize(cross(o.d, radial) + ax*1e-4); let u0 = cross(s0, o.d);
+  o.s = s0*cos(tw) + u0*sin(tw); o.u = cross(o.s, o.d);
+  o.w = LEAF_W*size*f32(nFull)/f32(LN[lod])*select(1.1, 1.3, j < nLive);
+  o.ph = unit(h2 + 9u); o.h = unit(pcg(h2 + 11u));
+  return o;
+}
+struct LP { p: vec3f, n: vec3f, t: f32, ok: bool, alb: vec3f, live: f32 };
+// vertex vi of a leaf in rosette id, widened to at least pm metres per metre from the eye at e
+fn leafVert(vi: u32, id: u32, e: vec3f, pm: f32) -> LP {
+  var o: LP;
+  let lod = vi >> 20u; let lv = vi & 0xfffffu; let R = LR[lod];
+  let L = leafAt(id, lod, lv/(3u*R));
+  let r2 = areo[id*4u + 2u]; let r3 = areo[id*4u + 3u];
+  // the same shrink towards the foot as the wood near the fade distance
+  let fade = 1. - smoothstep(.72, 1., distance(r3.xyz, g.cam.xyz)/${f1(JT_FADE)});
+  let row = (lv % (3u*R))/3u; let col = lv % 3u;
+  let t = f32(row)/f32(R - 1u); o.t = t;
+  // kept or dropped whole by its cover at the middle
+  let mid = r3.xyz + (L.base + L.d*(L.len*.5) - r3.xyz)*fade;
+  o.ok = L.w*.59*fade > pm*distance(mid, e)*L.h;
+  // stiff blade: widest just above the base, a long taper to the spine at the tip
+  let w = L.w*fade*pow(1. - t, .75)*(.75 + .25*smoothstep(0., .15, t));
+  let along = r3.xyz + (L.base + L.d*(L.len*t) - vec3f(0., L.droop*L.len*t*t, 0.) - r3.xyz)*fade;
+  let ww = max(w, pm*distance(along, e));
+  let side = f32(col) - 1.;
+  // the fold: the middle sits below the edges, a keel under a shallow channel
+  let keel = select(0., .3*ww, col == 1u);
+  // the tree's sway at the tip of its branch, and the leaf's own flutter growing along it
+  let gust = .25 + g.misc.x;
+  let fl = (vec3f(.95, 0., .3)*(.6 + .4*sin(g.misc.y*2.3 + L.ph*6.2831853)) + vec3f(-.3, 0., .95)*.25*sin(g.misc.y*(7.3 + 3.*L.ph) + L.ph*17.))*gust*.04/L.stiff;
+  o.p = along + L.s*(side*.5*ww) - L.u*keel + treeSway(r3.xyz, r2.w, r3.w) + fl*(L.len*fade*t*t);
+  o.n = normalize(L.u*.5 - L.s*(side*.3));
+  o.alb = L.alb; o.live = L.live;
+  return o;
+}`;
+
 // ---- flashlight shadow map: depth only ----
 const SH_SHADOW = /*wgsl*/`
 ${SH_G}
 ${SH_SPINE}
+${SH_LEAF}
+@vertex fn vsLeaf(@builtin(vertex_index) vi: u32, @location(0) id: u32) -> @builtin(position) vec4f {
+  // one shadow texel per metre from the light, as for the spines
+  let l = leafVert(vi, id, g.lpos.xyz, 2.2214/2048.);
+  if (!l.ok) { return OFF; }
+  return g.lvp*vec4f(l.p, 1.);
+}
 @vertex fn vsT(@location(0) a: vec3f, @location(1) inst: vec4f) -> @builtin(position) vec4f { return g.lvp*vec4f(terrainPos(a, inst), 1.); }
 @vertex fn vsM(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) a: vec4f, @location(3) i0: vec4f, @location(4) i1: vec4f, @location(5) i2: vec4f) -> @builtin(position) vec4f {
   return g.lvp*vec4f(meshPos(p, n, a, i0, i1, i2).p, 1.);
@@ -343,6 +444,7 @@ struct PS { @builtin(position) pos: vec4f, @location(0) y: f32, @location(1) cov
 const SH_SCENE = /*wgsl*/`
 ${SH_G}
 ${SH_SPINE}
+${SH_LEAF}
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var noiseT: texture_2d<f32>;
 @group(0) @binding(3) var strataT: texture_2d<f32>;
@@ -541,6 +643,16 @@ struct MV { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) 
   let m = meshPos(p, n, a, i0, i1, i2);
   var o: MV; o.wp = m.p; o.n = m.n; o.a = a; o.lp = p; o.ln = n; o.i2 = i2; o.q = i1; o.pos = g.vp*vec4f(m.p, 1.); return o;
 }
+// joshua leaves, shaded by fsM: the albedo rides in lp, and a holds the place along the leaf and whether it lives
+@vertex fn vsLeaf(@builtin(vertex_index) vi: u32, @location(0) id: u32) -> MV {
+  var o: MV; o.pos = OFF;
+  let l = leafVert(vi, id, g.cam.xyz, .8*2.*length(g.ry.xyz)/g.res.y);
+  if (!l.ok) { return o; }
+  // bases sit in the shade of the rosette, dead leaves in the shade of the live ones
+  o.wp = l.p; o.n = l.n; o.ln = l.n; o.lp = l.alb; o.a = vec4f(21., l.t, (.55 + .45*l.t)*mix(.7, 1., l.live), l.live);
+  o.i2 = vec4f(0., 0., 1., 1e9); o.q = vec4f(0., 0., 0., 1.); o.pos = g.vp*vec4f(l.p, 1.);
+  return o;
+}
 fn skyAt(d: vec3f, lod: f32) -> vec3f {
   let ds = transpose(mat3x3f(g.sky[0].xyz, g.sky[1].xyz, g.sky[2].xyz))*d;
   return textureSampleLevel(skyT, smp, ds, lod).rgb;
@@ -557,9 +669,56 @@ fn cjTub(rows: f32, t: f32, phi: f32) -> f32 {
   }
   return .5 + .5*cos(3.14159265*min(sqrt(best)/${f1(CJ_TUBW)}, 1.));
 }
+// joshua bark on its plate uv: x counts plates around a branch of n plates, y counts them along it. corky plates in a
+// voronoi pattern split by cracks, wrapping round the branch without a seam. crack depth in metres, width in plates
+const CRACK_DEPTH = .018; const CRACK_W = .12; const BARK_ASPECT = ${f1(JT_ASPECT)};
+struct Bark { h: f32, cell: vec2i, edge: f32 };
+fn bkHash(c: vec2i) -> f32 { return unit(pcg((bitcast<u32>(c.x)*1597u) ^ pcg(bitcast<u32>(c.y) + 7u))); }
+fn bkCell(c: vec2i, n: i32) -> vec2i { return vec2i(((c.x % n) + n) % n, c.y); }
+// a plate's middle, kept away from its cell's edge so plates stay plate-sized
+fn bkPoint(c: vec2i, n: i32) -> vec2f { let k = bkCell(c, n); return vec2f(c) + .5 + .7*(vec2f(bkHash(k), bkHash(k + vec2i(91, 37))) - .5); }
+// height in metres at uv, the plate it lands on and the distance to that plate's edge in plate widths. the detail
+// fades to the mean as a pixel grows past a plate, so the bark never shimmers; the fine fibres go first, by fine
+fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
+  // noise read round a circle, so it wraps with the plates round the branch: the soft channel's features are a
+  // quarter of the texture across, the fine one's a sixteenth. the cracks wander about a plate over a few plates;
+  // a coarse mip keeps the wander smooth
+  let ang = uv.x/f32(n)*6.2831853; let cs = vec2f(cos(ang), sin(ang))*f32(n);
+  let w1 = textureSampleLevel(noiseT, smp, cs*.015 + vec2f(uv.y*.05, .37), 3.).r;
+  let w2 = textureSampleLevel(noiseT, smp, cs.yx*.015 + vec2f(.71, uv.y*.04), 3.).r;
+  let p = uv + (vec2f(w1, w2) - .5)*1.6*(1. - fade);
+  let ip = vec2i(floor(p)); let sc = vec2f(1., BARK_ASPECT);
+  var best = 1e9; var bc = ip; var bp = vec2f(0.);
+  for (var j = -1; j <= 1; j++) { for (var k = -1; k <= 1; k++) {
+    let c = ip + vec2i(k, j); let d = (bkPoint(c, n) - p)*sc; let dd = dot(d, d);
+    if (dd < best) { best = dd; bc = c; bp = d; }
+  } }
+  // distance to the nearest border between this plate and a neighbour
+  var edge = 1e9;
+  for (var j = -1; j <= 1; j++) { for (var k = -1; k <= 1; k++) {
+    if (k == 0 && j == 0) { continue; }
+    let d = (bkPoint(bc + vec2i(k, j), n) - p)*sc; let mm = d - bp;
+    if (dot(mm, mm) > 1e-6) { edge = min(edge, dot(.5*(bp + d), normalize(mm))); }
+  } }
+  var o: Bark; o.cell = bkCell(bc, n);
+  // ragged plate edges, torn fibres along the cracks, and a fibrous grain stretched along the wood
+  let rag = textureSampleLevel(noiseT, smp, cs*.05 + vec2f(p.y*.16, .13), 0.).g;
+  let grain = textureSampleLevel(noiseT, smp, cs.yx*.07 + vec2f(.53, uv.y*.125), 0.).g;
+  o.edge = max(edge + .24*(rag - .5)*fine, 0.);
+  // a plate rises out of its crack and rounds over on top, with a little tilt of its own
+  let w = 2.5*CRACK_W*(.5 + bkHash(o.cell + vec2i(5, 11)));
+  let rise = smoothstep(0., w, o.edge); let dome = smoothstep(0., .5, o.edge);
+  let tilt = vec2f(bkHash(o.cell + vec2i(3, 7)), bkHash(o.cell + vec2i(13, 2))) - .5;
+  let plate = .5*rise + .3*dome*(.6 + .8*bkHash(o.cell)) + .25*dot(tilt, bp) + .35*(grain - .5)*rise*fine;
+  o.h = CRACK_DEPTH*mix(plate, .6, fade);
+  return o;
+}
 @fragment fn fsM(i: MV) -> @location(0) vec4f {
   let P = i.wp; let dist = distance(P, g.cam.xyz); let V = normalize(g.cam.xyz - P);
   var N = normalize(i.n); let m = i32(i.a.x + .5);
+  // joshua bark: plates around in the material's fraction, along in the mode's; their change across the pixel
+  let buv = vec2f((i.a.x - 20.)*64./.45, (i.a.w - 4.)*1024./.45);
+  let bux = dpdx(buv); let buy = dpdy(buv); let bpx = dpdx(P); let bpy = dpdy(P);
   let nA = textureSample(noiseT, smp, P.xz*.11);
   let e = .012;
   // wall noise: two side projections blended by which way the face points
@@ -593,7 +752,35 @@ fn cjTub(rows: f32, t: f32, phi: f32) -> f32 {
     else if (m == 4) { s.alb = mix(vec3f(.11, .08, .06), vec3f(.13, .19, .07), smoothstep(.5, .8, i.a.z)); s.spec = .2; s.rough = .4; }
     else { s.alb = vec3f(.58, .47, .26)*(.5 + .6*i.a.z); }
     s.alb *= .8 + .4*fract(i.i2.x*7.31);
-  } else if (m == 1) { s.alb = vec3f(.21, .15, .10)*(.5 + nL.g) ; s.n = normalize(N + (nL.rgb - .5)*.5); }
+  }
+  else if (m == 20) {
+    // joshua bark: plates of grey-brown to red-brown cork split by dark cracks. the relief bends the normal through
+    // the change in bark height across the pixel; the branch's plate count rides in the ao's whole part
+    let n = i32(i.a.z); ao = fract(i.a.z)/.98;
+    let px = max(length(bux), length(buy)); let fade = smoothstep(.25, .8, px); let fine = 1. - smoothstep(.06, .2, px);
+    let b = bark(buv, n, fade, fine);
+    if (fade < .99) {
+      let hx = bark(buv + bux, n, fade, fine).h - b.h; let hy = bark(buv + buy, n, fade, fine).h - b.h;
+      let r1 = cross(bpy, N); let r2 = cross(N, bpx); let det = dot(bpx, r1);
+      if (abs(det) > 1e-12) { N = normalize(abs(det)*N - sign(det)*(hx*r1 + hy*r2)); }
+    }
+    // each plate its own shade and hue; the cracks hold dust and shadowed cork; the high plates weather paler
+    let hue = bkHash(b.cell + vec2i(17, 29)); let val = bkHash(b.cell + vec2i(41, 3));
+    let tint = mix(vec3f(.92, .95, 1.), vec3f(1.12, .95, .82), hue);
+    let crack = mix(.4, 1., smoothstep(0., CRACK_W*3., b.edge));
+    let face = .85 + .35*smoothstep(.3, .8, b.h/CRACK_DEPTH);
+    let mott = textureSampleLevel(noiseT, smp, buv*vec2f(.11, .07), log2(max(px*28., 1.))).r;
+    let plates = tint*(.6 + .5*val)*(.55 + .9*mott)*crack*face;
+    s.alb = vec3f(.085, .078, .068)*i.i2.z*mix(plates, vec3f(.85), fade)*(.85 + .3*nA.b);
+    s.n = N; s.rough = .9; s.spec = .03;
+    ao *= mix(crack, 1., .5);
+  } else if (m == 21) {
+    // joshua leaves show the side facing the viewer; live ones are waxy and dry to a brown spine at the tip
+    if (dot(N, V) < 0.) { N = -N; }
+    s.n = N;
+    s.alb = mix(i.lp, vec3f(.16, .12, .07), smoothstep(.8, .97, i.a.y)*i.a.w);
+    s.rough = mix(.8, .35, i.a.w); s.spec = mix(.03, .25, i.a.w);
+  }
   else if (m == 5) {
     // cholla: the joint shape is in tenths of the material, from 5 on tubercled meshes and from 4.6 on smooth ones
     let tub = step(4.95, i.a.x); let v = i32(round((i.a.x - mix(4.6, 5., tub))*10.));

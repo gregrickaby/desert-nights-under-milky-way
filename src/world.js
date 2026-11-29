@@ -2,8 +2,8 @@
 // procedural content, built once at load: meshes first, then where everything stands
 // ============================================================================
 // materials (the fragment shader switches on these)
-const M_ROCK = 0, M_BARK = 1, M_SPIKE = 2, M_SAGE = 3, M_CREO = 4, M_CHOLLA = 5, M_GRASS = 6, M_WOOD = 7, M_RUST = 8, M_STEEL = 9, M_PLANK = 10,
-  M_WATER = 11, M_FUR = 12, M_FEATHER = 13, M_CHITIN = 14, M_PANEL = 15, M_TIRE = 16, M_ALIEN = 17, M_SHADE = 18, M_UFO = 19;
+const M_ROCK = 0, M_SPIKE = 2, M_SAGE = 3, M_CREO = 4, M_CHOLLA = 5, M_GRASS = 6, M_WOOD = 7, M_RUST = 8, M_STEEL = 9, M_PLANK = 10,
+  M_WATER = 11, M_FUR = 12, M_FEATHER = 13, M_CHITIN = 14, M_PANEL = 15, M_TIRE = 16, M_ALIEN = 17, M_SHADE = 18, M_UFO = 19, M_JBARK = 20;
 const rockAux = () => [M_ROCK, 0, 0];
 const rdir = (up = 0.2, spread = 1) => norm3([rr(-1, 1) * spread, up + rnd() * (1 - up), rr(-1, 1) * spread]);
 
@@ -311,25 +311,169 @@ function dropCholla() {
   seed = keep;
 }
 
+// ---- joshua trees ----
+// a forked skeleton of curved branches, bark tubes along it at three levels of detail, and leaf rosettes at the branch
+// tips. the leaves are built in the vertex shader from the rosette table. model space has the trunk base at the origin,
+// +y up, about 5 m tall at scale 1
+// shapes 0 to 3 are old many-armed trees, 4 an unbranched young spike and 5 a young tree with its first fork
+const JT_NV = 6, JT_AROUND = [24, 12, 6], JT_STEP = [0.06, 0.16, 0.45];
+// bark plates are about JT_CELL m across the branch; JT_ASPECT, JT_FADE and the leaf counts are in shaders.js
+const JT_CELL = 0.06;
+// a point at model height y gives JT_SWAY * y * y metres per unit of gust
+const JT_SWAY = 0.004;
+// per tree: position, scale, orientation, seed, shape, bark tint, fade distance
+const JOSHUA = [], JT_BOX = [], JOSHUA_IS = 12;
+// per rosette: position, size, orientation (+y along the branch), shag (negative on a skirt), branch radius, seed,
+// the tree's seed, the tree's position and how much the branch tip sways. JT_ROS_O[p] is tree p's first rosette
+const JT_ROS = [], JT_ROS_O = [0], JT_RS = 16, JT_TIPS = [];
+const jtRng = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const jtAdd = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+const jtDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// a unit vector tilted from d by angle towards azimuth az
+const jtTilt = (d, angle, az) => {
+  const t1 = norm3(cross(d, abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), t2 = cross(d, t1), s = sin(angle), c = cos(angle);
+  return norm3([0, 1, 2].map((k) => d[k] * c + (t1[k] * cos(az) + t2[k] * sin(az)) * s));
+};
+// the skeleton of shape v: chains of [x, y, z, radius] points, and the tips at the chain ends as
+// { p, dir, rad, size, shag, skirt }. a skirt tip sits at a fork and carries only dead leaves hanging down the branch
+function jtSkeleton(v) {
+  const r = jtRng(4049 + v * 7919), r2 = jtRng(6007 + v * 31), chains = [], tips = [], maxDepth = v < 4 ? 3 + (v % 2) : v - 4;
+  // flare: the radius a branch starts at, easing down to rad, so a fork swells out of its parent; d0: the direction
+  // it leaves in, turning towards d over the first stretch, so a fork has no kink
+  const grow = (p, d, rad, len, depth, flare = rad, d0 = d) => {
+    const n = max(3, ceil(len / 0.08)), pts = [[p[0], p[1], p[2], flare * (depth === 0 ? 1.45 : 1)]];
+    const rEnd = rad * (depth === 0 ? 0.82 : 0.9), wob = r() * TAU, bend = 0.1 + 0.4 * r();
+    let q = p, dd = d0;
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      // turn from the parent's direction to the branch's own over about 0.35 m, wobble, and reach for the sky
+      dd = norm3(jtAdd(dd, d, min(1, len / n / 0.35) * 1.5));
+      // a branch sags under its own weight at first, then elbows up towards the tip
+      const lift = depth > 0 ? bend * 1.4 * sstep(0.25, 0.8, t) - 0.25 * (1 - t) : bend * 0.4;
+      dd = norm3(jtAdd(jtAdd(dd, [0, 1, 0], lift / n), [cos(wob + t * 3), 0, sin(wob + t * 3)], 0.3 / n));
+      q = jtAdd(q, dd, len / n);
+      const f = min(1, t * len / max(0.25, rad * 3));
+      // the trunk flares into its roots over its first metre
+      const root = depth === 0 ? 1 + 0.6 * max(0, 1 - t * len / 0.9) ** 2 : 1;
+      pts.push([q[0], q[1], q[2], mix(mix(flare, rad, f * f * (3 - 2 * f)), rEnd, t) * root]);
+    }
+    chains.push(pts);
+    // a branch ends in a rosette when deep or thin enough; the trees fork after flowering, so end segments are short.
+    // an unbranched young trunk keeps its dead leaves almost to the ground
+    if (depth >= maxDepth || rEnd < 0.042) { tips.push({ p: q, dir: dd, rad: rEnd, size: 0.85 + 0.3 * r(), shag: depth === 0 ? len * 0.9 : min(len + 0.3, 0.7 + 0.7 * r()) }); return; }
+    // a skirt of dead leaves hangs from the fork back down this branch; old trunks are often bare
+    if (depth > 0 || r2() < 0.4) tips.push({ p: q, dir: dd, rad: rEnd, size: 0.9, shag: min(len, (depth > 0 ? 0.5 : 0.3) + 0.6 * r2()), skirt: true });
+    const k = r() < 0.3 ? 3 : 2, az0 = r() * TAU;
+    for (let c = 0; c < k; c++) {
+      // da vinci's rule: the children's cross-sections add up to the parent's
+      const rc = rEnd / sqrt(k) * (0.9 + 0.2 * r()), az = az0 + (c + 0.25 * (r() - 0.5)) * TAU / k;
+      // tilted out from the parent, then pulled up and away from the trunk
+      const dc = norm3(jtAdd(jtAdd(jtTilt(dd, (35 + 35 * r()) * DEG, az), [0, 1, 0], 0.08), norm3([q[0], 0, q[2]]), 0.15));
+      const lc = (0.4 + 1.0 * r()) * (depth === 0 ? 1.2 : 1) * (1 - depth * 0.1);
+      // the child starts inside the parent's end at the parent's girth, so the joint is closed and swells
+      grow(jtAdd(q, dd, -rEnd * 1.5), dc, rc, lc, depth + 1, rEnd * 0.9, dd);
+    }
+  };
+  // a trunk with a slight lean, its base below the ground
+  // old trees fork anywhere from head height to well above it; young ones are thinner and shorter
+  const young = v >= 4;
+  grow([0, -0.2, 0], jtTilt([0, 1, 0], (2 + 8 * r()) * DEG, r() * TAU), (young ? 0.12 : 0.19) + 0.05 * r(), (young ? 1.3 : 1.5) + (young ? 0.6 : 1.6) * r(), 0);
+  return { chains, tips };
+}
+// the wood's shape around its centre line, relative to the radius: slow swellings and pinches, a few big burls,
+// broad lumps, and at full detail the stubs of old leaf bases in loose spiral rows and shallow lengthwise ridges
+const jtBark = (phi, s, seed, rad, lv) => {
+  const swell = 0.09 * sin(s * 1.7 + seed) + 0.05 * sin(s * 4.1 + seed * 3);
+  const lump = 0.08 * sin(phi * 2 + 1.7 * sin(s * 0.9 + seed)) * sin(s * 2.3 + phi + seed) + 0.05 * sin(phi * 3 + s * 1.7 + seed * 2);
+  const burl = 0.3 * max(0, sin(phi + seed * 1.3) * sin(s * 1.9 + seed * 0.7)) ** 10;
+  if (lv) return swell + lump + burl - 0.03;
+  const ridge = abs(sin(phi * (5 + floor(rad * 20)) * 0.5 + 0.6 * sin(s * 1.9 + seed))) ** 0.5;
+  const stub = max(0, sin(phi * 7 + s * 9 + seed) * sin(s * 26 - phi * 3 + seed * 2)) ** 8;
+  return swell + lump + burl + 0.04 * ridge + 0.06 * stub - 0.05;
+};
+// one bark tube along a chain at detail lv, with frames carried along it without twisting and a cone over the end.
+// the plate uv rides in the vertex: plates around in the material's fraction, plates along in the mode's, and the
+// branch's plate count in the ao's whole part
+function jtTube(pts, lv, seed) {
+  const around = JT_AROUND[lv], step = JT_STEP[lv], seg = [], ring = [];
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) { const l = hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); seg.push(l); len += l; }
+  // resample the chain to rings about step apart
+  const nr = max(2, ceil(len / step) + 1);
+  for (let k = 0; k < nr; k++) {
+    let s = (k / (nr - 1)) * len, i = 0;
+    while (i < seg.length - 1 && s > seg[i]) { s -= seg[i]; i++; }
+    const t = min(1, s / seg[i]), a = pts[i], b = pts[i + 1];
+    ring.push({ p: [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)], r: mix(a[3], b[3], t), s: (k / (nr - 1)) * len });
+  }
+  for (let k = 0; k < nr; k++) { const a = ring[max(k - 1, 0)].p, b = ring[min(k + 1, nr - 1)].p; ring[k].d = norm3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]); }
+  let nrm = norm3(cross(ring[0].d, abs(ring[0].d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  for (const g of ring) { nrm = norm3(jtAdd(nrm, g.d, -jtDot(nrm, g.d))); g.u = nrm; g.w = cross(g.d, nrm); }
+  const P = ring.map((g) => {
+    const row = [];
+    for (let j = 0; j <= around; j++) {
+      const phi = (j / around) * TAU, rr_ = g.r * (1 + jtBark(phi, g.s, seed, g.r, lv)), c = cos(phi), sn = sin(phi);
+      row.push([g.p[0] + (g.u[0] * c + g.w[0] * sn) * rr_, g.p[1] + (g.u[1] * c + g.w[1] * sn) * rr_, g.p[2] + (g.u[2] * c + g.w[2] * sn) * rr_]);
+    }
+    return row;
+  });
+  const nc = min(63, max(6, round(TAU * pts[0][3] / JT_CELL))), pv = 1 / (JT_CELL * JT_ASPECT), v0 = (seed * 37) % 600;
+  // a vertex with its plate uv; ao darkens the foot of the trunk
+  const jv = (p, n, u, v) => vert(p[0], p[1], p[2], n[0], n[1], n[2], M_JBARK + 0.45 * u / 64, JT_SWAY * max(p[1], 0) ** 2, nc + 0.98 * (0.55 + 0.45 * sstep(-0.3, 1.2, p[1])), 4 + 0.45 * v / 1024);
+  const ids = [];
+  for (let k = 0; k < nr; k++) {
+    const row = [], g = ring[k];
+    for (let j = 0; j <= around; j++) {
+      const jj = j % around, a = P[k][(jj + 1) % around], b = P[k][(jj + around - 1) % around], c = P[min(k + 1, nr - 1)][jj], d = P[max(k - 1, 0)][jj], q = P[k][j];
+      const n = norm3(cross([c[0] - d[0], c[1] - d[1], c[2] - d[2]], [a[0] - b[0], a[1] - b[1], a[2] - b[2]]));
+      if (jtDot(n, [q[0] - g.p[0], q[1] - g.p[1], q[2] - g.p[2]]) < 0) { n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2]; }
+      row.push(jv(q, n, (j / around) * nc, g.s * pv + v0));
+    }
+    ids.push(row);
+  }
+  // counter-clockwise seen from outside, where n points
+  const tri = (i, j, k, n) => {
+    const A = i * VS, B = j * VS, C = k * VS, ux = MV[B] - MV[A], uy = MV[B + 1] - MV[A + 1], uz = MV[B + 2] - MV[A + 2], wx = MV[C] - MV[A], wy = MV[C + 1] - MV[A + 1], wz = MV[C + 2] - MV[A + 2];
+    if ((uy * wz - uz * wy) * n[0] + (uz * wx - ux * wz) * n[1] + (ux * wy - uy * wx) * n[2] >= 0) MI.push(i, j, k); else MI.push(i, k, j);
+  };
+  const out = (k, j) => { const g = ring[k], q = P[k][j]; return [q[0] - g.p[0], q[1] - g.p[1], q[2] - g.p[2]]; };
+  for (let k = 0; k < nr - 1; k++) for (let j = 0; j < around; j++) {
+    tri(ids[k][j], ids[k + 1][j], ids[k][j + 1], out(k, j));
+    tri(ids[k][j + 1], ids[k + 1][j], ids[k + 1][j + 1], out(k + 1, j + 1));
+  }
+  const e = ring[nr - 1], tip = jtAdd(e.p, e.d, e.r * 0.6), ti = jv(tip, e.d, 0, e.s * pv + v0 + 1);
+  for (let j = 0; j < around; j++) tri(ids[nr - 1][j], ids[nr - 1][j + 1], ti, e.d);
+}
+// the wood of every shape at every detail, as meshes jwood<detail><shape>, and each shape's tips
+function buildJoshua() {
+  for (let v = 0; v < JT_NV; v++) {
+    const { chains, tips } = jtSkeleton(v);
+    JT_TIPS.push(tips);
+    // the shape's reach: the widest and highest wood point, and a rosette's radius beyond it
+    let rx = 0, ry = 0;
+    for (const c of chains) for (const p of c) { rx = max(rx, hypot(p[0], p[2])); ry = max(ry, p[1]); }
+    JT_BOX.push(rx + 0.8, ry + 0.8);
+    for (let lv = 0; lv < 3; lv++) { beginMesh(); chains.forEach((pts, i) => jtTube(pts, lv, v * 13 + i * 2.7)); endMesh('jwood' + lv + v); }
+  }
+}
+// a placed tree takes the same single random draw as put(), so nothing else moves; the rest comes from its own
+// generator. the 0.75 to 1.5 scale range maps to the trees' 0.6 to 1.3; 40% of the smaller ones are young
+const putJoshua = (name, x, y, z, s, q) => {
+  const r = rnd(), v = s < 1.1 && r < 0.4 ? 4 + floor(r * 5) : floor((r * 7.31 % 1) * 4), R = jtRng(floor(r * 4294967296) ^ 0x51ed), S = 0.6 + (s - 0.75) * 0.93;
+  JOSHUA.push(x, y, z, S, q[0], q[1], q[2], q[3], r, v, 0.8 + 0.4 * R(), JT_FADE);
+  for (const t of JT_TIPS[v]) {
+    const p = cjRot(q, t.p), rq = cjAxis(norm3(cjRot(q, t.dir)), R() * TAU);
+    JT_ROS.push(x + p[0] * S, y + p[1] * S, z + p[2] * S, t.size * (0.85 + 0.15 * S), rq[0], rq[1], rq[2], rq[3], t.shag * S * (t.skirt ? -1 : 1), t.rad * S, R(), r, x, y, z, JT_SWAY * max(t.p[1], 0) ** 2 * S);
+  }
+  JT_ROS_O.push(JT_ROS.length / JT_RS);
+};
+
 // where the owl sits, in the snag's own coordinates
 let PERCH = [0, 4, 0];
 function buildPlants() {
-  const branch = (p, d, len, r, depth, tips) => {
-    const q = [p[0] + d[0] * len, p[1] + d[1] * len, p[2] + d[2] * len];
-    tube(p, q, r, r * 0.8, depth ? 6 : 8, M_BARK, p[1] * 0.012, q[1] * 0.012, 1, 0.6, 0.8);
-    // dead leaves hang as a shaggy sleeve under each crown
-    for (let i = 0; i < 9; i++) { const t = rr(0.5, 1), a = rnd() * TAU; blade([mix(p[0], q[0], t), mix(p[1], q[1], t), mix(p[2], q[2], t)], norm3([cos(a), -0.9, sin(a)]), 0.22, 0.05, 0.2, 1, M_BARK, 0, 0, 1, 0.3); }
-    if (depth < 3 && (depth < 1 || rnd() < 0.75)) {
-      for (let n = depth === 0 ? 3 : 2; n--;) branch(q, norm3([d[0] * 0.5 + rr(-1, 1), d[1] * 0.5 + rr(0.25, 0.9), d[2] * 0.5 + rr(-1, 1)]), len * rr(0.6, 0.85), r * 0.72, depth + 1, tips);
-    } else {
-      // crown of dagger leaves
-      for (let i = 0; i < 54; i++) {
-        const o = norm3([d[0] + rr(-1, 1) * 1.2, d[1] + rr(-1, 1) * 1.2, d[2] + rr(-1, 1) * 1.2]);
-        blade([q[0] - d[0] * rnd() * 0.25, q[1] - d[1] * rnd() * 0.25, q[2] - d[2] * rnd() * 0.25], o, rr(0.32, 0.5), 0.05, 0.06, 1, M_SPIKE, q[1] * 0.012, q[1] * 0.012 + 0.02, 1);
-      }
-    }
-  };
-  for (let v = 0; v < 3; v++) { beginMesh(); branch([0, -0.2, 0], norm3([rr(-0.1, 0.1), 1, rr(-0.1, 0.1)]), rr(1.5, 2.2), rr(0.17, 0.24), 0); endMesh('joshua' + v); }
+  // the draws the old joshua meshes took, so everything grown after them stays where it was
+  for (let i = 9173; i--;) rnd();
+  buildJoshua();
   for (let v = 0; v < 2; v++) {
     beginMesh();
     for (let i = 0; i < 44; i++) { const d = rdir(0.25, 1.2); blade([d[0] * 0.08, 0, d[2] * 0.08], d, rr(0.3, 0.6), 0.055, 0.45, 2, M_SAGE, 0, 0.16, 1, 0.5); }
@@ -547,11 +691,13 @@ function placeWorld() {
   for (let n = 0; n < 24000;) { const x = rr(-500, 500), z = rr(-500, 500); if (maskAt(x, z, 1) > 0.3) continue; const s = 0.025 + 0.09 * rnd() ** 2; n++; put('pebble', x, groundH(x, z) + s * 0.25, z, s, quat(rnd() * TAU, rr(-0.6, 0.6), rr(-0.6, 0.6)), 55); }
   buildSlot();
   // plants: thicker where the vegetation mask says so, joshua trees in groves
+  const putFor = (n) => (n === 'cholla' ? putCholla : n === 'joshua' ? putJoshua : put);
   const grow = (name, count, fade, dens, smin_, smax, sink = 0) => {
     for (let i = 0, n = 0; i < count * 60 && n < count; i++) {
       const x = rr(-500, 500), z = rr(-500, 500);
       if (maskAt(x, z, 1) > 0.15 || maskAt(x, z, 0) > 0.3 || rnd() > dens(x, z, maskAt(x, z, 2)) || slope(x, z) > 0.5 || hypot(x + 21.5, z + 28) < 8) continue;
-      n++; (name === 'cholla' ? putCholla : put)(typeof name === 'string' ? name : name[n % name.length], x, groundH(x, z) - sink, z, rr(smin_, smax), quat(rnd() * TAU, rr(-0.08, 0.08), rr(-0.08, 0.08)), fade);
+      n++; const nm = typeof name === 'string' ? name : name[n % name.length];
+      putFor(nm)(nm, x, groundH(x, z) - sink, z, rr(smin_, smax), quat(rnd() * TAU, rr(-0.08, 0.08), rr(-0.08, 0.08)), fade);
     }
   };
   const grove = (x, z) => sstep(0.5, 0.62, fbm3(x / 130 + 7, 3, z / 130, 3));
@@ -560,9 +706,9 @@ function placeWorld() {
   grow('creosote', 2600, 260, (x, z, v) => 0.1 + (1 - v) * 0.3, 0.6, 1.25);
   grow(['yucca0', 'yucca1', 'yucca0'], 1500, 220, (x, z, v) => 0.05 + grove(x, z) * 0.5, 0.7, 1.4);
   grow('cholla', 900, 230, (x, z, v) => 0.05 + sstep(0.45, 0.6, fbm3(x / 90, 9, z / 90 + 4, 3)) * 0.7, 0.8, 1.7);
-  grow(['joshua0', 'joshua1', 'joshua2'], 300, 900, (x, z, v) => (hypot(x - 2, z + 30) < 34 || (abs(x - 2) < 30 && z < 0 && z > -200) ? 0 : 0.02 + grove(x, z)), 0.75, 1.5, 0.1);
+  grow('joshua', 300, 900, (x, z, v) => (hypot(x - 2, z + 30) < 34 || (abs(x - 2) < 30 && z < 0 && z > -200) ? 0 : 0.02 + grove(x, z)), 0.75, 1.5, 0.1);
   // a few plants by hand near the start, so the first sweep of the flashlight finds something
-  for (const [n, x, z, s] of [['joshua1', -13, -9, 1.2], ['joshua0', 17, 14, 1], ['yucca1', 7, -9, 1.1], ['cholla', -8, 6, 1.3], ['sage0', 4, -6, 1.3], ['sage1', -5, -11, 1.2], ['creosote', 12, -15, 1], ['yucca0', -10, 3, 1]]) (n === 'cholla' ? putCholla : put)(n, x, groundH(x, z), z, s, quat(rnd() * TAU), 900);
+  for (const [n, x, z, s] of [['joshua', -13, -9, 1.2], ['joshua', 17, 14, 1], ['yucca1', 7, -9, 1.1], ['cholla', -8, 6, 1.3], ['sage0', 4, -6, 1.3], ['sage1', -5, -11, 1.2], ['creosote', 12, -15, 1], ['yucca0', -10, 3, 1]]) putFor(n)(n, x, groundH(x, z), z, s, quat(rnd() * TAU), 900);
   dropCholla();
 
   // sounds and small lives

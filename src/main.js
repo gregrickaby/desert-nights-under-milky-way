@@ -201,6 +201,29 @@ for (let q = 0; q < CJ_MAXA * 8; q++) SPI.set([4 * q, 4 * q + 1, 4 * q + 2, 4 * 
 const spineIB = buf(SPI, BU.INDEX);
 for (let k = 0; k < 20; k++) { const m = MESH[(k < 4 ? 'cjointHi' : 'cjointLo') + (k & 3)]; CJM[k * 2] = m.first; CJM[k * 2 + 1] = m.count; }
 for (let t = 0; t < CJ_NT; t++) { CFM[t * 2] = MESH['cfar' + t].first; CFM[t * 2 + 1] = MESH['cfar' + t].count; }
+// joshua trees: every tree picks a tier each frame by how big a pixel is at its distance. tier 0 draws the full-detail
+// wood and every leaf, 1 the mid wood and 150 leaves to a rosette, 2 and 3 the far wood with 60 or 20; the nearest trees
+// win the close-up tiers. trees out of view but near enough to throw a flashlight shadow into it are drawn in the shadow
+// pass only. wood buckets are (wood detail * JT_NV + shape) * 3 plus a group, leaf buckets density * 3 plus a group:
+// 0 shadow-only, 1 seen and within shadow reach, 2 seen beyond it
+const NJT = JOSHUA.length / JOSHUA_IS, JTD = new Float32Array(JOSHUA), JRO = new Int32Array(JT_ROS_O), JT_CAP0 = 4, JT_CAP1 = 12, JT_SH = 45, JT_SHD = 100;
+const JT_PX = [0.006, 0.02, 0.07], jtRaw = new Int8Array(NJT).fill(-1), jtTier = new Int8Array(NJT), jtSeen = new Uint8Array(NJT), jtWin = new Uint8Array(NJT), jtD = new Float32Array(NJT);
+const JWB = 9 * JT_NV, jwN = new Int32Array(JWB), jwAt = new Int32Array(JWB), jwFill = new Int32Array(JWB), jlN = new Int32Array(12), jlAt = new Int32Array(12), jlFill = new Int32Array(12);
+const jwData = new Float32Array(NJT * IS), jlData = new Uint32Array(JRO[NJT]);
+const jwVB = gpu.createBuffer({ size: NJT * IS * 4, usage: BU.VERTEX | BU.COPY_DST }), jlVB = gpu.createBuffer({ size: JRO[NJT] * 4, usage: BU.VERTEX | BU.COPY_DST });
+const rosBuf = buf(new Float32Array(JT_ROS), BU.STORAGE), JWM = new Int32Array(6 * JT_NV);
+for (let k = 0; k < 3 * JT_NV; k++) { const m = MESH['jwood' + floor(k / JT_NV) + (k % JT_NV)]; JWM[k * 2] = m.first; JWM[k * 2 + 1] = m.count; }
+// the leaves of a rosette at each density, one after another: rows of edge, fold and edge vertices along each leaf
+const JLF = new Int32Array(5), JLI = [];
+for (let l = 0; l < 4; l++) {
+  JLF[l] = JLI.length;
+  for (let q = 0, R = JT_ROWS[l]; q < JT_LEAVES[l]; q++) for (let k = 0; k < R - 1; k++) {
+    const a = (q * R + k) * 3, b = a + 3;
+    JLI.push(a, b, a + 1, a + 1, b, b + 1, a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+  }
+}
+JLF[4] = JLI.length;
+const leafIB = buf(new Uint16Array(JLI), BU.INDEX);
 // lowest and highest ground in every cell, for culling
 const cellLo = new Float32Array(NCELL).fill(1e9), cellHi = new Float32Array(NCELL).fill(-1e9);
 for (let j = 0; j < WN; j += 4) for (let i = 0; i < WN; i += 4) { const c = (i >> 7) + CN * (j >> 7), h = HT[i + j * WN]; if (h < cellLo[c]) cellLo[c] = h; if (h > cellHi[c]) cellHi[c] = h; }
@@ -257,6 +280,7 @@ const PL_SPINE = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SCENE, BGL_SP
 const va = (stride, step, loc, n) => ({ arrayStride: stride, stepMode: step, attributes: Array.from({ length: n.length }, (_, i) => ({ shaderLocation: loc + i, offset: n.slice(0, i).reduce((a, b) => a + b, 0) * 4, format: 'float32x' + n[i] })) });
 const VB_MESH = [va(40, 'vertex', 0, [3, 3, 4]), va(48, 'instance', 3, [4, 4, 4])], VB_TERR = [va(12, 'vertex', 0, [3]), va(16, 'instance', 1, [4])];
 const VB_STAR = [va(32, 'instance', 0, [4, 4])], VB_3 = [va(48, 'instance', 0, [4, 4, 4])];
+const VB_ID = [{ arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'uint32' }] }];
 const scM = shader(SH_SCENE.replace('SKYSH_', SKYSH).replace('AMBV_', AMB.toFixed(3))), shM = shader(SH_SHADOW);
 const ADD = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
 const OVER = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
@@ -271,11 +295,12 @@ const scenePipes = async (s) => {
     pipe(PL_SCENE, scM, 'vsSky', 'fsSky', [], s, { sky: 1 }), pipe(PL_SCENE, scM, 'vsStar', 'fsStar', VB_STAR, s, { blend: ADD, strip: 1 }),
     pipe(PL_SCENE, scM, 'vsStreak', 'fsStreak', VB_3, s, { blend: ADD, strip: 1 }), pipe(PL_SCENE, scM, 'vsGlow', 'fsGlow', VB_3, s, { blend: ADD, strip: 1 }),
     pipe(PL_SCENE, scM, 'vsMote', 'fsGlow', [], s, { blend: ADD, strip: 1 }), pipe(PL_SPINE, scM, 'vsSpine', 'fsSpine', VB_3, s, { blend: OVER }),
+    pipe(PL_SPINE, scM, 'vsLeaf', 'fsM', VB_ID, s),
   ]);
-  return { terr: p[0], back: p[1], both: p[2], sky: p[3], star: p[4], streak: p[5], glow: p[6], mote: p[7], spine: p[8] };
+  return { terr: p[0], back: p[1], both: p[2], sky: p[3], star: p[4], streak: p[5], glow: p[6], mote: p[7], spine: p[8], leaf: p[9] };
 };
-const [PMS, PSS, shTerr, shMesh, shSpine] = await Promise.all([scenePipes(AA), scenePipes(1), pipe(PL_SHT, shM, 'vsT', null, VB_TERR, 1), pipe(PL_SH, shM, 'vsM', null, VB_MESH, 1),
-  pipe(PL_SHS, shM, 'vsSpine', 'fsSpine', VB_3, 1, { depth: 1 })]);
+const [PMS, PSS, shTerr, shMesh, shSpine, shLeaf] = await Promise.all([scenePipes(AA), scenePipes(1), pipe(PL_SHT, shM, 'vsT', null, VB_TERR, 1), pipe(PL_SH, shM, 'vsM', null, VB_MESH, 1),
+  pipe(PL_SHS, shM, 'vsSpine', 'fsSpine', VB_3, 1, { depth: 1 }), pipe(PL_SHS, shM, 'vsLeaf', null, VB_ID, 1)]);
 const postSdr = fullPipe(SH_POST, [FMT]), postHdr = fullPipe(SH_POST, [HDR]), glDown = fullPipe(SH_BLOOMD, [HDR]), glUp = fullPipe(SH_BLOOMU, [HDR], ADD);
 
 // ---- per-view uniforms ----
@@ -286,6 +311,7 @@ const sceneBG = (g) => gpu.createBindGroup({ layout: BGL_SCENE, entries: [{ bind
   { binding: 3, resource: strataTex.createView() }, { binding: 4, resource: shadowView }, { binding: 5, resource: cmpS }, { binding: 6, resource: skyTex.createView({ dimension: 'cube' }) }, { binding: 7, resource: glyphTex.createView() }] });
 const bgMain = sceneBG(gMain), bgPhoto = sceneBG(gPhoto);
 const bgSpine = gpu.createBindGroup({ layout: BGL_SPINE, entries: [{ binding: 4, resource: { buffer: areoBuf } }] });
+const bgRos = gpu.createBindGroup({ layout: BGL_SPINE, entries: [{ binding: 4, resource: { buffer: rosBuf } }] });
 const bgShMain = gpu.createBindGroup({ layout: BGL_SHG, entries: [{ binding: 0, resource: { buffer: gMain } }] }), bgShPhoto = gpu.createBindGroup({ layout: BGL_SHG, entries: [{ binding: 0, resource: { buffer: gPhoto } }] });
 const terrBG = (t) => gpu.createBindGroup({ layout: BGL_TERR, entries: [{ binding: 0, resource: { buffer: t.u } }, { binding: 1, resource: t.h.createView() }, { binding: 2, resource: t.nm.createView() }, { binding: 3, resource: t.m.createView() }] });
 const bgTin = terrBG(TIN), bgTfar = terrBG(TFAR);
@@ -478,18 +504,18 @@ const cjOut = (k, A, j, o, h) => {
   cjData[w + 6] = qw * bz + qx * by - qy * bx + qz * bw; cjData[w + 7] = qw * bw - qx * bx - qy * by - qz * bz;
   cjData[w + 8] = h; cjData[w + 9] = A[s + 9]; cjData[w + 10] = A[s + 10]; cjData[w + 11] = CH[o + 9];
 };
-// keep the cap nearest plants of tier t, the seen ones first, and move the rest down a tier.
-// returns how far away the nearest seen plant that lost its place is
-const chCap = (t, cap) => {
-  let n = 0, c = 1e9;
-  for (let p = 0; p < NCH; p++) { chWin[p] = 0; if (chTier[p] === t) n++; }
-  if (n <= cap) return c;
-  for (let k = 0; k < cap; k++) {
+// of the n plants with tiers T, seen flags S and distances D, keep the cap nearest of tier t, the seen ones first,
+// and move the rest down a tier; W is scratch. returns how far away the nearest seen plant that lost its place is
+const capTier = (T, S, D, W, n, t, cap) => {
+  let k = 0, c = 1e9;
+  for (let p = 0; p < n; p++) { W[p] = 0; if (T[p] === t) k++; }
+  if (k <= cap) return c;
+  for (k = 0; k < cap; k++) {
     let b = -1;
-    for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p] && (b < 0 || chD[p] + (chSeen[p] ? 0 : 1e4) < chD[b] + (chSeen[b] ? 0 : 1e4))) b = p;
-    chWin[b] = 1;
+    for (let p = 0; p < n; p++) if (T[p] === t && !W[p] && (b < 0 || D[p] + (S[p] ? 0 : 1e4) < D[b] + (S[b] ? 0 : 1e4))) b = p;
+    W[b] = 1;
   }
-  for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p]) { chTier[p] = t + 1; if (chSeen[p] && chD[p] < c) c = chD[p]; }
+  for (let p = 0; p < n; p++) if (T[p] === t && !W[p]) { T[p] = t + 1; if (S[p] && D[p] < c) c = D[p]; }
   return c;
 };
 // one over where the middle tier's cap cuts off, eased so the cutoff never jumps; plants near it hand their spines
@@ -508,7 +534,7 @@ const listCholla = (shadows, keep) => {
     else if (!seen) t = shadows && d < CH_SH ? max(t, 1) : -1;
     chTier[p] = t; chSeen[p] = seen ? 1 : 0; chD[p] = d;
   }
-  if (!keep) { chCap(0, CJ_CAP0); const c = chCap(1, CJ_CAP1); chIc += ((c < 1e9 ? 1 / c : 0) - chIc) * (exSnap > 0 ? 1 : min(F[DT] * 6, 1)); }
+  if (!keep) { capTier(chTier, chSeen, chD, chWin, NCH, 0, CJ_CAP0); const c = capTier(chTier, chSeen, chD, chWin, NCH, 1, CJ_CAP1); chIc += ((c < 1e9 ? 1 / c : 0) - chIc) * (exSnap > 0 ? 1 : min(F[DT] * 6, 1)); }
   cjN.fill(0); cfN.fill(0);
   for (let p = 0; p < NCH; p++) {
     const t = chTier[p], tm = CH[p * CHOLLA_IS + 8];
@@ -539,6 +565,43 @@ const listCholla = (shadows, keep) => {
   if (cjFill[19]) gpu.queue.writeBuffer(cjVB, 0, cjData, 0, cjFill[19] * IS);
   if (cfFill[CJ_NT * 3 - 1]) gpu.queue.writeBuffer(cfVB, 0, cfData, 0, cfFill[CJ_NT * 3 - 1] * IS);
 };
+// sort the joshua trees into tiers and buckets, and upload this frame's wood instances and rosette ids. keep works as
+// for the cholla
+const listJoshua = (shadows, keep) => {
+  const cx = F[CX], cy = F[CY], cz = F[CZ];
+  for (let p = 0; p < NJT; p++) {
+    const o = p * JOSHUA_IS, x = JTD[o], y = JTD[o + 1], z = JTD[o + 2], S = JTD[o + 3], d = hypot(x - cx, y + 2.5 * S - cy, z - cz), px = d * VMPP;
+    const bx = JT_BOX[JTD[o + 9] * 2] * S, seen = d < JTD[o + 11] && boxIn(x - bx, y - 0.5, z - bx, x + bx, y + JT_BOX[JTD[o + 9] * 2 + 1] * S, z + bx);
+    // a tier changes only once the tree is 15% past its threshold, so a swaying head doesn't flip the leaf density
+    let t = px < JT_PX[0] ? 0 : px < JT_PX[1] ? 1 : px < JT_PX[2] ? 2 : 3;
+    const pr = jtRaw[p];
+    if (pr >= 0 && pr !== t) t = pr < t ? (px > JT_PX[pr] * 1.15 ? t : pr) : (px < JT_PX[pr - 1] * 0.87 ? t : pr);
+    jtRaw[p] = t;
+    if (keep) t = !seen ? -1 : jtTier[p] < 0 ? max(t, 2) : jtTier[p];
+    else if (!seen) t = shadows && d < JT_SH ? 2 : -1;
+    jtTier[p] = t; jtSeen[p] = seen ? 1 : 0; jtD[p] = d;
+  }
+  if (!keep) { capTier(jtTier, jtSeen, jtD, jtWin, NJT, 0, JT_CAP0); capTier(jtTier, jtSeen, jtD, jtWin, NJT, 1, JT_CAP1); }
+  jwN.fill(0); jlN.fill(0);
+  for (let p = 0; p < NJT; p++) {
+    const t = jtTier[p];
+    if (t < 0) continue;
+    const gr = !jtSeen[p] ? 0 : jtD[p] < JT_SHD ? 1 : 2;
+    jwN[(min(t, 2) * JT_NV + JTD[p * JOSHUA_IS + 9]) * 3 + gr]++; jlN[t * 3 + gr] += JRO[p + 1] - JRO[p];
+  }
+  for (let k = 0, a = 0; k < JWB; k++) { jwAt[k] = jwFill[k] = a; a += jwN[k]; }
+  for (let k = 0, a = 0; k < 12; k++) { jlAt[k] = jlFill[k] = a; a += jlN[k]; }
+  for (let p = 0; p < NJT; p++) {
+    const t = jtTier[p];
+    if (t < 0) continue;
+    const o = p * JOSHUA_IS, gr = !jtSeen[p] ? 0 : jtD[p] < JT_SHD ? 1 : 2, w = jwFill[(min(t, 2) * JT_NV + JTD[o + 9]) * 3 + gr]++ * IS;
+    for (let c = 0; c < 8; c++) jwData[w + c] = JTD[o + c];
+    jwData[w + 8] = JTD[o + 8]; jwData[w + 9] = 0; jwData[w + 10] = JTD[o + 10]; jwData[w + 11] = JTD[o + 11];
+    for (let i = JRO[p], l = t * 3 + gr; i < JRO[p + 1]; i++) jlData[jlFill[l]++] = i;
+  }
+  if (jwFill[JWB - 1]) gpu.queue.writeBuffer(jwVB, 0, jwData, 0, jwFill[JWB - 1] * IS);
+  if (jlFill[11]) gpu.queue.writeBuffer(jlVB, 0, jlData, 0, jlFill[11]);
+};
 const buildLists = (shadows, keep) => {
   const cx = F[CX], cz = F[CZ];
   for (let c = 0; c < NCELL; c++) {
@@ -568,7 +631,7 @@ const buildLists = (shadows, keep) => {
     let n = nBoth++; DL[n * 4] = TY[t * 6]; DL[n * 4 + 1] = TY[t * 6 + 1]; DL[n * 4 + 2] = TY[t * 6 + 2]; DL[n * 4 + 3] = TY[t * 6 + 3];
     n = nSN++; DS[n * 4] = TY[t * 6]; DS[n * 4 + 1] = TY[t * 6 + 1]; DS[n * 4 + 2] = TY[t * 6 + 2]; DS[n * 4 + 3] = TY[t * 6 + 3];
   }
-  listCholla(shadows, keep);
+  listCholla(shadows, keep); listJoshua(shadows, keep);
 };
 const drawTerrain = (ps, shadow) => {
   ps.setVertexBuffer(1, chunkVB);
@@ -604,6 +667,17 @@ const drawSpines = (ps) => {
   ps.setBindGroup(1, bgSpine); ps.setVertexBuffer(0, cjVB); ps.setIndexBuffer(spineIB, 'uint16');
   for (let k = 0; k < 8; k++) if (cjN[k]) ps.drawIndexed(CJA_N[k & 3] * (k < 4 ? 8 : 3) * 6, cjN[k], 0, (k < 4 ? k & 3 : 4 + (k & 3)) << 20, cjAt[k]);
 };
+// joshua wood on the mesh pipeline: the seen groups, or in the shadow pass the shadowing ones. leaves instVB bound again
+const drawJoshua = (ps, shadow) => {
+  ps.setVertexBuffer(1, jwVB);
+  for (let k = 0; k < 3 * JT_NV; k++) { const b = k * 3 + (shadow ? 0 : 1), n = jwN[b] + jwN[b + 1]; if (n) ps.drawIndexed(JWM[k * 2 + 1], n, JWM[k * 2], 0, jwAt[b]); }
+  ps.setVertexBuffer(1, instVB);
+};
+// the leaves, one draw per density; the base vertex tells the shader the density. a shadow gains nothing from the densest set
+const drawLeaves = (ps, shadow) => {
+  ps.setBindGroup(1, bgRos); ps.setVertexBuffer(0, jlVB); ps.setIndexBuffer(leafIB, 'uint16');
+  for (let l = 0; l < 4; l++) { const b = l * 3 + (shadow ? 0 : 1), n = jlN[b] + jlN[b + 1], d = shadow ? max(l, 1) : l; if (n) ps.drawIndexed(JLF[d + 1] - JLF[d], n, JLF[d], d << 20, jlAt[b]); }
+};
 const drawRuns = (ps, A, a, b) => { for (let i = a; i < b; i++) ps.drawIndexed(A[i * 4 + 1], A[i * 4 + 3], A[i * 4], 0, A[i * 4 + 2]); };
 const shadowPass = { colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } };
 const mainPass = { colorAttachments: [{ view: null, resolveTarget: null, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }], depthStencilAttachment: { view: null, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' } };
@@ -614,7 +688,8 @@ const drawScene = (enc, pass, P, bg, bgSh, noSh) => {
     const ps = enc.beginRenderPass(shadowPass);
     ps.setBindGroup(0, bgSh);
     ps.setPipeline(shTerr); drawTerrain(ps, true);
-    ps.setPipeline(shMesh); ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32'); drawRuns(ps, DS, 0, nSN); drawCholla(ps, true);
+    ps.setPipeline(shMesh); ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32'); drawRuns(ps, DS, 0, nSN); drawCholla(ps, true); drawJoshua(ps, true);
+    ps.setPipeline(shLeaf); drawLeaves(ps, true);
     ps.setPipeline(shSpine); drawSpines(ps);
     ps.end();
   }
@@ -622,8 +697,9 @@ const drawScene = (enc, pass, P, bg, bgSh, noSh) => {
   ps.setBindGroup(0, bg);
   ps.setPipeline(P.terr); drawTerrain(ps, false);
   ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32');
-  ps.setPipeline(P.back); drawRuns(ps, DL, 0, nBack); drawCholla(ps, false);
+  ps.setPipeline(P.back); drawRuns(ps, DL, 0, nBack); drawCholla(ps, false); drawJoshua(ps, false);
   ps.setPipeline(P.both); drawRuns(ps, DL, nBack, nBoth);
+  ps.setPipeline(P.leaf); drawLeaves(ps, false);
   ps.setPipeline(P.sky); ps.draw(3);
   ps.setPipeline(P.star); ps.setVertexBuffer(0, starVB); ps.draw(4, NSTAR);
   ps.setPipeline(P.streak); ps.setVertexBuffer(0, streakVB); ps.draw(4, 4);
