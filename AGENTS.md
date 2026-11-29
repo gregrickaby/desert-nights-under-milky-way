@@ -1,12 +1,12 @@
 # Agent instructions
 
-A desert night under the Milky Way, rendered in real time in the browser. The goal is hyperrealism: a frame should read as a photograph of the place, not as a game. [README.md](README.md) covers what the scene contains and the controls.
+A desert night under the Milky Way, rendered in real time in the browser. The goal is hyperrealism: a frame should read as a photograph of the place, not as a game. The site is live at https://gregrickaby.github.io/desert-nights-under-milky-way/, with the legacy engine at the root and the new engine at `/engine/`. [README.md](README.md) covers what the scene contains, the controls and how to run it locally.
 
 ## Direction
 
 The project started as a one-file procedural demo in the spirit of [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean), and kept that project's limits: one HTML file, no asset files, a small bundle. Those limits are gone. The new engine pushes current WebGPU as far as it goes.
 
-[prompt.txt](prompt.txt) is the original brief. Its scene, sound, critters, easter eggs, camera and VR sections still describe what the place contains. Its constraints section no longer applies.
+[prompt.txt](prompt.txt) is the original brief. Its scene, sound, critters, easter eggs, camera and VR sections still describe what the place contains. Its constraints and target sections no longer apply; the tiers below replace them.
 
 ## Hard rules
 
@@ -38,7 +38,7 @@ Output always goes to the display's native resolution (`devicePixelRatio` includ
 | Medium | MacBook Pro M1 Max, Chrome on macOS: the built-in Retina screen and a 1080p external monitor | 50–100% of output per axis | 60 fps: GPU ≤ 14 ms average, no frame over 16.7 ms |
 | Low | iPhone 16 Pro, Safari on iOS | 40–67% of output per axis | 60 fps: GPU ≤ 14 ms average, no frame over 16.7 ms |
 
-Each target holds through the 60 s scripted fly-through, with the flashlight on for at least half of it. Medium is the main development target and the one the owner can measure. Benchmark it on both displays: the 1080p monitor should run at or near 100%, and the Retina screen has to look sharp after upscaling. The cholla bar is set on Medium. High adds density on top, and Low scales down without changing the look.
+Each target holds through the 60 s scripted fly-through, with the flashlight on for at least half of it. Medium is the main development target and the tier most measurements come from. Benchmark it on both displays: the 1080p monitor should run at or near 100%, and the Retina screen has to look sharp after upscaling. The cholla bar is set on Medium. High adds density on top, and Low scales down without changing the look.
 
 ## Engineering rules
 
@@ -109,7 +109,7 @@ npm run check
 
 `npm run build` builds the legacy `index.html` and must also finish without errors. `npm run build:dev` writes `dev.html` for verification.
 
-CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it. `.github/workflows/pages.yml` deploys every push to `main` to GitHub Pages: the legacy `index.html` at the root and the new engine at `/engine/`. Work on `main` and push to it; there are no task branches or pull requests. `lefthook.yml` runs `npm run check` before each push. Leave `npm run build` to CI.
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it. `.github/workflows/pages.yml` deploys every push to `main` to GitHub Pages: the legacy `index.html` at the root and the new engine at `/engine/`. Maintainers work on `main` and push to it. Outside contributions come as pull requests against `main`. `lefthook.yml` runs `npm run check` before each push. Leave `npm run build` to CI.
 
 The engine stays plain JavaScript served as-is, with no compile step. Add JSDoc types where inference falls short; don't convert files to TypeScript.
 
@@ -131,7 +131,7 @@ Build `dev.html` first, then run `node tools/verify.mjs <cmd>`. For the new engi
 | `bench [s [t]]` | `perf-report.json` with GPU timestamps and frame times (avg, p99, max) and per-pass times (overlapping on Apple GPUs, so compare runs, don't sum them); `t` holds the loop's pose at `t` seconds |
 | `photos`, `eggs` | Long-exposure camera shots and the hidden extras |
 
-`CHROME`, `HEADED=1`, `SIZE=WxH` and `PAGE` override the defaults. The script assumes macOS Chrome with Metal. Perf numbers from the owner's M1 Max count for the Medium tier only. High and Low need their own devices. Say which machine and tier produced every number.
+`CHROME`, `HEADED=1`, `SIZE=WxH` and `PAGE` override the defaults. The script assumes macOS Chrome with Metal. Perf numbers from an M1 Max count for the Medium tier only. High and Low need their own devices. Say which machine and tier produced every number.
 
 - Visual: a critic subagent sees only the renders and recordings, never code or reasoning. Judge against real night and flashlight photography, not against games. It covers at least 2 sky views, 2 flashlight-on-critter views with eyeshine, 1 slot canyon view and 1 UV view, plus fly-through frames for shimmer, aliasing, popping, star flicker and banding. Iterate until nothing is above "minor".
 - Audio: no clipping, clicks, dropouts or audible loops. HRTF panning, distance falloff and reverb in the slot canyon.

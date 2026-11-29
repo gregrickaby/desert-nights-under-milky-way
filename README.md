@@ -1,40 +1,28 @@
 # Desert Nights Under the Milky Way
 
-An American Southwest desert night you can walk and fly through in your browser. You get a moonless sky over sandstone, hoodoos, Joshua trees and cholla, dino eggs, a flashlight, animals whose eyes shine back at you, and a camera for photographing the Milky Way.
+An American Southwest desert night that you can walk and fly through in your browser. There's no moon, just sandstone, hoodoos, Joshua trees and cholla under the Milky Way. You carry a flashlight, animals' eyes shine back at you, and a camera lets you take long exposures of the sky.
 
-Everything is made by code, with no engine or library: WebGPU for the picture, Web Audio for the sound.
+Everything is made by code. There's no engine, library or asset file: WebGPU draws the picture and Web Audio makes the sound.
 
-## Status
+Try it at [gregrickaby.github.io/desert-nights-under-milky-way](https://gregrickaby.github.io/desert-nights-under-milky-way/).
 
-A new engine is in progress. The aim is a scene that looks like a photograph, using the newest WebGPU features. It will have three detail settings: High for current desktop GPUs at 120 fps, Medium for Apple Silicon Macs like the M1 Max at 60 fps, and Low for recent iPhones in Safari. Each renders sharp at the screen's own resolution and uses HDR on displays that support it, such as the MacBook Pro's XDR screen. It will be a static site with baked, regenerable assets instead of one HTML file.
+You need a browser with WebGPU: a current Chrome or Edge on desktop, or Safari on macOS and iOS.
 
-Until it catches up, the original version below still works as described. The new engine lives in [`engine`](engine). It has no build step: run `node tools/serve.mjs` from the project root and open `http://localhost:8080/engine/` in a current Chrome or Safari.
+## Two versions
 
-## Try it
+The repo holds two engines.
 
-1. Download [`index.html`](index.html).
-2. Open it in a current Chrome, Edge or Safari on a desktop computer.
-3. Wait a few seconds while the desert is built, then press **Step outside**.
+- The original, at the [site root](https://gregrickaby.github.io/desert-nights-under-milky-way/). It's complete: the whole scene, sound, animals, the camera, easter eggs and VR, in one self-contained HTML file.
+- The new engine, at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/). It's a rewrite that aims for a frame you could mistake for a photograph. It's a work in progress. So far it has the sky, the terrain, a cholla garden, a Joshua tree grove with grass and brush, and a great horned owl.
 
-It works offline and needs a browser with WebGPU.
+The original stays in place until the new engine covers everything it does, and then it will be removed.
 
-### In VR
+## The original
 
-With a headset connected, the menu also shows **Enter VR**. It needs a browser with WebGPU and WebXR, such as Chrome on Windows with an OpenXR runtime (SteamVR, Meta Quest Link) or the Meta Quest Browser, and the page has to come from HTTPS or `localhost`, not from a file.
+1. Open the [site](https://gregrickaby.github.io/desert-nights-under-milky-way/), or download [`index.html`](index.html) and open it. The downloaded file also works offline.
+2. Wait a few seconds while the desert is built, then press **Step outside**.
 
-|                     |                                                                       |
-| ------------------- | --------------------------------------------------------------------- |
-| Move                | Left stick, where you look. Hold a grip or click a stick to go faster |
-| Turn                | Right stick left and right, 30° at a time                             |
-| Up and down         | Right stick up and down                                               |
-| Flashlight          | Right trigger. It is in your right hand, so point it                  |
-| Ultraviolet and red | Left trigger cycles white, ultraviolet and red                        |
-| Viewpoints          | `A` or `X`                                                            |
-| Sound               | `B` or `Y` mutes                                                      |
-
-There is no camera, guided flight or benchmark in VR.
-
-## Controls
+### Controls
 
 |                     |                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------ |
@@ -48,67 +36,110 @@ There is no camera, guided flight or benchmark in VR.
 | Stats and benchmark | `H` shows frame times, `B` runs the 60 second benchmark at 2560×1440                       |
 | Menu                | `Esc`                                                                                      |
 
-The ground and the rock walls are solid. Plants, loose rocks, the arch and the hoodoos you pass through.
+The ground and the rock walls are solid. You pass through plants, loose rocks, the arch and the hoodoos.
 
-## What is out there
+### What's out there
 
-- The Milky Way with its bright core, dust lanes and star clouds, about nine thousand bright stars that twinkle near the horizon, green airglow, zodiacal light, and now and then a meteor or a satellite.
+- The Milky Way with its bright core, dust lanes and star clouds. About nine thousand bright stars twinkle near the horizon. There's green airglow, zodiacal light, and now and then a meteor or a satellite.
 - Layered sandstone: mesas and buttes, an arch that frames the galactic core from where you start, a balanced rock, hoodoo gardens and a slot canyon you can fly through.
 - Joshua trees, sagebrush, yucca, cholla and creosote that move in the gusts.
-- Kit foxes, jackrabbits, kangaroo rats, a great horned owl on a dead snag, coyotes that keep their distance, moths and scorpions. Eyes shine only when the flashlight hits them, each animal in its own colour. Animals stop and look at the light, and run if you come close.
+- Kit foxes, jackrabbits, kangaroo rats, a great horned owl on a dead snag, coyotes that keep their distance, moths and scorpions. Their eyes shine only when the flashlight hits them, each animal in its own colour. Animals stop and look at the light, and run if you come close.
 - A half-buried 1950s pickup, a windmill over a stock tank that mirrors the stars, and a petroglyph panel at the foot of the east mesa.
 - Under ultraviolet light the scorpions glow cyan-green and a few pebbles fluoresce.
-- A few things that are not on any species list. Sweep the flashlight behind rocks and the old truck, glance over your shoulder now and then, and keep an eye on the sky above the twin buttes. Turn the sound up.
+- A few things that aren't on any species list. Sweep the flashlight behind rocks and the old truck, glance over your shoulder now and then, and watch the sky above the twin buttes. Turn the sound up.
 
-## The camera
+### The camera
 
 Press `C` to look through a full-frame mirrorless camera with a 16mm f/1.8 lens. Use the left and right arrows to pick a setting and up and down to change it, then press `Space`.
 
 | Setting                | What it changes                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------- |
 | Shutter, 1 s to 8 min  | Brightness, and how far the stars trail as the sky turns                                          |
-| Aperture, f/1.8 to f/8 | Brightness. Wide open the corners darken and corner stars smear                                   |
+| Aperture, f/1.8 to f/8 | Brightness. Wide open, the corners darken and corner stars smear                                  |
 | ISO, 100 to 25600      | Brightness and noise. High ISO clips bright stars sooner                                          |
 | White balance          | Low values give a blue night, high values a warm brown one                                        |
 | Sensor                 | The astro-modified sensor records the red hydrogen nebulae that a stock sensor mostly filters out |
 | Star tracker           | Turns the camera with the sky, so stars stay sharp on long exposures and the ground blurs instead |
 
-A photo is a real long exposure. The scene is rendered many times while the sky turns, the frames are added up, and the sum is developed with shot noise, read noise, hot pixels, vignetting and the white balance you chose. You can switch the flashlight on during an exposure and move the mouse to paint the foreground with light. Press `S` on the review screen to save the photo as a PNG.
+A photo is a real long exposure. The scene is rendered many times while the sky turns, and the frames are added up. Then the sum is developed with shot noise, read noise, hot pixels, vignetting and the white balance you chose. You can switch the flashlight on during an exposure and move the mouse to paint the foreground with light. Press `S` on the review screen to save the photo as a PNG.
 
-## Sound
+### Sound
 
-The sound is synthesized live with the Web Audio API and placed in 3D: wind that rises in gusts, sand hiss, wind moaning through the arch and the canyon mouth, crickets and katydids that go quiet when you walk up to them, coyotes far off, an owl, a poorwill, a rattlesnake if you pass low over the wrong rock, a creaking windmill, and scurrying when an animal runs. Inside the slot canyon everything echoes.
+The sound is synthesized live and placed in 3D. You hear wind that rises in gusts, sand hiss, and wind moaning through the arch and the canyon mouth. Crickets and katydids go quiet when you walk up to them. Coyotes call far off, along with an owl and a poorwill. A rattlesnake warns you if you pass low over the wrong rock, the windmill creaks, and animals scurry when they run. Inside the slot canyon everything echoes.
 
-## How it works
+### In VR
 
-- The terrain is sculpted on the graphics card when the page opens and read back once for collision and for placing plants and rocks.
-- The Milky Way is painted once into a cube map. Bright stars are drawn individually so they stay sharp and steady.
-- Arches, hoodoos, the truck and the animals are signed distance shapes turned into meshes at load time.
-- The flashlight casts real shadows and lights the dust in its beam.
-- It is drawn with WebGPU directly, with no engine or 3D library.
+With a headset connected, the menu also shows **Enter VR**. You need a browser with WebGPU and WebXR, such as Chrome on Windows with an OpenXR runtime (SteamVR, Meta Quest Link), or the Meta Quest Browser. The page has to come from HTTPS or `localhost`, not from a file.
 
-## Build it yourself
+|                     |                                                                       |
+| ------------------- | --------------------------------------------------------------------- |
+| Move                | Left stick, where you look. Hold a grip or click a stick to go faster |
+| Turn                | Right stick left and right, 30° at a time                             |
+| Up and down         | Right stick up and down                                               |
+| Flashlight          | Right trigger. It's in your right hand, so point it                   |
+| Ultraviolet and red | Left trigger cycles white, ultraviolet and red                        |
+| Viewpoints          | `A` or `X`                                                            |
+| Sound               | `B` or `Y` mutes                                                      |
 
-The readable source is in [`src`](src). You need Node.js 18 or newer.
+There's no camera, guided flight or benchmark in VR.
+
+## The new engine
+
+Open [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/) and click the canvas to capture the mouse.
+
+|            |                                                                          |
+| ---------- | ------------------------------------------------------------------------ |
+| Look       | Mouse                                                                    |
+| Move       | `W` `A` `S` `D`, up and down with `E` and `Q`, hold `Shift` to go faster |
+| Flashlight | `F`                                                                      |
+| Stats      | `H`                                                                      |
+
+Add `?debug=ao` to the address to see the ambient occlusion in place of the lit scene.
+
+How it differs from the original:
+
+- The GPU culls the scene, picks the level of detail and builds the draw lists itself. The CPU only sets a few values each frame.
+- Shading runs in linear HDR in physical units, with exposure from a camera model. On HDR displays, highlights such as the flashlight hotspot and bright stars go above normal white.
+- Temporal anti-aliasing keeps spines, leaves, grass and stars steady in motion. The scene renders at a resolution that follows the GPU's frame time and is upscaled to the screen.
+- There are three detail tiers. High targets current desktop GPUs at 120 fps, Medium targets Apple Silicon laptops at 60 fps, and Low targets recent iPhones at 60 fps. The page picks one from a short GPU test at startup.
+- The cholla has tubercled joints and thousands of translucent spines per plant. The Joshua trees have plated bark and leaf rosettes that move in the wind. The owl blinks, breathes and turns its head to follow you, and its eyes shine in the flashlight.
+
+## Run it locally
+
+You need [Node.js](https://nodejs.org/) 24 or newer.
 
 ```bash
 npm install
-npm run build
+npm run dev
 ```
 
-That writes a new `index.html`. `npm run build:readable` writes an unminified version. `npm run build:dev` writes `dev.html` with extra tools for capturing frames, and `node tools/verify.mjs` drives it in Chrome to produce the renders and reports in `verification`.
+Then open `http://localhost:8080/` for the original or `http://localhost:8080/engine/` for the new engine. The new engine has no build step, so edits show up on reload.
 
-| File                               | What is inside                                                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`src/world.js`](src/world.js)     | Rock shapes, plants, animals, the truck and windmill, and where everything stands. A good place to start.         |
-| [`src/shaders.js`](src/shaders.js) | The world layout at the top, then the look: terrain, sandstone, sky, flashlight and the camera's development step |
-| [`src/main.js`](src/main.js)       | The renderer, movement, viewpoints, the flight path and the animals' behaviour                                    |
-| [`src/photo.js`](src/photo.js)     | The camera, input and the built-in benchmark                                                                      |
-| [`src/audio.js`](src/audio.js)     | The soundscape                                                                                                    |
-| [`src/vr.js`](src/vr.js)           | VR: the headset session, both eyes and the controllers                                                            |
-| [`src/math.js`](src/math.js)       | Noise, matrices and mesh-building helpers                                                                         |
-| [`src/dev.js`](src/dev.js)         | Capture and report tools, only in `dev.html`                                                                      |
+| Command             | What it does                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `npm run dev`       | Serves the project at `http://localhost:8080`                                                 |
+| `npm run check`     | Type-checks the new engine and runs the unit tests                                            |
+| `npm run build`     | Rebuilds the original's `index.html` from [`src`](src). `build:readable` skips minification   |
+| `npm run build:dev` | Writes `dev.html`, the original with extra capture tools                                      |
+| `npm run verify`    | Drives Chrome to render fixed views, flights, benchmarks and audio reports into `verification` |
+
+[`tools/verify.mjs`](tools/verify.mjs) expects Chrome on macOS. Set `CHROME` to point it at another install, and `PAGE=engine` to test the new engine.
+
+## Project layout
+
+| Path                           | What's inside                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| [`engine`](engine)             | The new engine: plain ES modules and WGSL shaders, served as they are                            |
+| [`engine/shaders`](engine/shaders) | One WGSL file per render pass                                                                |
+| [`test`](test)                 | Unit tests for the new engine's CPU code: math, the world layout, scene building, the plants and the owl |
+| [`src`](src)                   | The original engine's source. [`src/world.js`](src/world.js) is a good place to start             |
+| [`template.html`](template.html), [`build.mjs`](build.mjs) | Build the original into one `index.html`                             |
+| [`tools`](tools)               | The dev server and the verification script                                                        |
+| [`prompt.txt`](prompt.txt)     | The original brief the project started from                                                       |
+| [`AGENTS.md`](AGENTS.md)       | The project's rules and engine status, written for coding agents and useful for people too        |
+
+Each push to `main` runs the checks and deploys the site to GitHub Pages.
 
 ## Credits
 
-The project started as a take on [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean) by Maksymilian Dendura, and kept their one-file approach until the new engine.
+The project started as a take on [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean) by Maksymilian Dendura. It kept their one-file approach until the new engine.
