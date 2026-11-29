@@ -56,6 +56,7 @@ gpu.addEventListener('uncapturederror', (e) => console.error('GPU: ' + e.error.m
     async audio(mode) {
       const scare = mode === 'scare', fx = mode === 'fx', sr = 44100, T = scare ? 30 : fx ? 76 : 60, oc = new OfflineAudioContext(2, sr * T, sr), snd = mkSound(oc);
       if (fx) snd.hold();
+      F[WHEEL] = 0;
       for (let t = 0; t < T; t += 0.1) {
         flyAt(fx ? 0 : t); F[TIME] = t; F[GUST] = clamp(0.35 + 0.4 * sin(t * 0.11) + 0.3 * sin(t * 0.047 + 2) + 0.15 * sin(t * 0.31 + 1), 0, 1);
         if (fx) {
@@ -68,6 +69,7 @@ gpu.addEventListener('uncapturederror', (e) => console.error('GPU: ' + e.error.m
           if (at(4)) snd.scurry(x + 3, y - 1.5, z - 4, true, t + 0.1); if (at(6.5)) snd.scurry(x - 1, y - 1.5, z - 3, false, t + 0.1);
           if (at(28)) snd.owls(t + 0.1); if (at(44)) snd.pack(t + 0.1); if (at(58)) snd.ufo(t + 0.1, -170, 190, -345); if (at(71)) snd.beam(t + 0.1, x, y - 1, z - 7);
         }
+        F[WHEEL] += 0.1 * wheelRate(F[GUST]);
         snd.tick(t);
         if (fx && abs(t - 36) < 0.05) snd.poorwill(t + 0.1);
         if (!fx && (abs(t - 10.5) < 0.05 || abs(t - 46) < 0.05)) snd.click(t + 0.1, 1);

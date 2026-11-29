@@ -330,6 +330,8 @@ const CX = fi++, CY = fi++, CZ = fi++, YAW = fi++, PIT = fi++, VX = fi++, VY = f
   SKYT = fi++, GUST = fi++, WINDT = fi++, WHEEL = fi++, LYAW = fi++, LPIT = fi++, FLT = fi++, GPUMS = fi++, EMA = fi++, TANY = fi++, SPEED = fi++, FLEEX = fi++, FLEEZ = fi++, FLEET = fi++,
   VYAW = fi++, HX = fi++, HY = fi++, HZ = fi++, AXF = fi++, AXS = fi++, AXU = fi++, AXB = fi++, LHX = fi++, LHY = fi++, LHZ = fi++;
 const F = new Float64Array(fi);
+// the windmill wheel's turning rate in rad/s for a gust strength; the picture and the sound share it
+const wheelRate = (g) => 0.25 + 2.6 * g;
 // camera basis (right, up, forward), flashlight basis, scratch matrices
 const CB = new Float32Array(9), LB = new Float32Array(9), PB = new Float32Array(9), M0 = new Float32Array(16), M1 = new Float32Array(16), M2 = new Float32Array(16), PLN = new Float32Array(20);
 let W = 0, H = 0, rw = 0, rh = 0, rscale = 1, menu = true, mode = 0, light = 0, lamp = 0, hud = false, flying = 0, bench = false, started = false;
@@ -935,7 +937,7 @@ const advance = (now) => {
   F[EMA] += (dtr - F[EMA]) * 0.05;
   // wind: slow gusts shared by the plants, the windmill and the sound
   F[GUST] = clamp(0.35 + 0.4 * sin(F[TIME] * 0.11) + 0.3 * sin(F[TIME] * 0.047 + 2) + 0.15 * sin(F[TIME] * 0.31 + 1), 0, 1);
-  F[WINDT] += dt * (0.5 + F[GUST]); F[WHEEL] += dt * (0.25 + 2.6 * F[GUST]);
+  F[WINDT] += dt * (0.5 + F[GUST]); F[WHEEL] += dt * wheelRate(F[GUST]);
   return dtr;
 };
 // resolution follows the frame time (never during a benchmark); a headset gets a tighter budget

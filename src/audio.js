@@ -358,17 +358,21 @@ function mkSound(ac) {
     t = hootLong(p, g, t, f, 0.4 * rr(0.9, 1.1), vol); t += rr(0.32, 0.42); hit(v.nb, t, 0.08 * vol, 0.02);
     return hootLong(p, g, t, f, 0.25 * rr(0.9, 1.1), 0.85 * vol);
   };
-  // one turn of the windmill: the bearing squeals, and half a turn later the pump rod usually clanks and the steel rings
-  const creak = (t, k, turn) => {
-    const r = mS.playbackRate, g = mG.gain, d = rr(0.3, 0.7), r0 = rr(0.96, 1.04), a = 0.45 * k;
-    r.cancelScheduledValues(t); r.setValueAtTime(r0, t); r.exponentialRampToValueAtTime(r0 * rr(1.02, 1.06), t + d * 0.6); r.exponentialRampToValueAtTime(r0 * rr(0.98, 1.02), t + d);
-    g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.05); g.linearRampToValueAtTime(a * rr(0.5, 1), t + d * 0.7); g.linearRampToValueAtTime(0, t + d);
-    // half a turn later the rod usually clanks, and the upstroke lifts water, which reaches the tank a moment after
-    const tk = t + turn * 0.5, w = mW.gain, u = tk + 0.15, e = u + turn * rr(0.3, 0.4);
-    if (rnd() < 0.8) { hit(mK.gain, tk, 0.7 * k, 0.02); mX.gain.setValueAtTime(k, tk + 0.002); mX.gain.setTargetAtTime(1e-7, tk + 0.002, 1e-4); }
+  // each half turn of the windmill: on one the bearing squeals, on the other the pump rod usually clanks, the steel
+  // rings, and the upstroke lifts water, which reaches the tank a moment after
+  const creak = (t, k, odd, halfT) => {
+    if (!odd) {
+      const r = mS.playbackRate, g = mG.gain, d = rr(0.3, 0.7), r0 = rr(0.96, 1.04), a = 0.45 * k;
+      r.cancelScheduledValues(t); r.setValueAtTime(r0, t); r.exponentialRampToValueAtTime(r0 * rr(1.02, 1.06), t + d * 0.6); r.exponentialRampToValueAtTime(r0 * rr(0.98, 1.02), t + d);
+      g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.05); g.linearRampToValueAtTime(a * rr(0.5, 1), t + d * 0.7); g.linearRampToValueAtTime(0, t + d);
+      return;
+    }
+    // the water ends well before the next stroke, a full turn of at least 2.2 s later
+    const w = mW.gain, u = t + 0.15, e = u + min(1.5, halfT * rr(0.6, 0.8));
+    if (rnd() < 0.8) { hit(mK.gain, t, 0.7 * k, 0.02); mX.gain.setValueAtTime(k, t + 0.002); mX.gain.setTargetAtTime(1e-7, t + 0.002, 1e-4); }
     w.cancelScheduledValues(u); w.setValueAtTime(0, u); w.linearRampToValueAtTime(0.6 * k, u + 0.12); w.linearRampToValueAtTime(0.45 * k, e - 0.1); w.linearRampToValueAtTime(0, e);
   };
-  let tOwl = 5, tCoy = 13, tPw = 22, tMill = 2, tRat = 0, ratOn = 0, ratU = 0, canyon = 0, veg = 0, last = -1;
+  let tOwl = 5, tCoy = 13, tPw = 22, millHalf = -1, millT = -9, tRat = 0, ratOn = 0, ratU = 0, canyon = 0, veg = 0, last = -1;
   out.gain.setTargetAtTime(muted ? 0 : VOL, 0, 0.8);
 
   return {
@@ -565,11 +569,11 @@ function mkSound(ac) {
       if (t > tOwl) tOwl = this.owls(t) + rr(14, 30);
       if (t > tCoy) tCoy = this.pack(t) + rr(40, 95);
       if (t > tPw) tPw = this.poorwill(t) + rr(22, 50);
-      blade.frequency.setTargetAtTime(18 * (0.25 + 2.6 * gust) / TAU, t, 0.5); wS.gain.setTargetAtTime(0.09 * gust * gust, t, 0.5);
-      if (t > tMill) {  // the windmill creaks once a turn when the wind is up
-        const turn = TAU / (0.25 + 2.6 * gust) * rr(0.9, 1.1); if (gust > 0.25) creak(t, gust, turn);
-        tMill = t + turn;
-      }
+      blade.frequency.setTargetAtTime(18 * wheelRate(gust) / TAU, t, 0.5); wS.gain.setTargetAtTime(0.09 * gust * gust, t, 0.5);
+      // the windmill sounds each half turn of the wheel, softly when the wind is light; a stalled tick never doubles up
+      const halves = floor(F[WHEEL] / PI);
+      if (millHalf >= 0 && halves !== millHalf && t - millT > 0.8) { creak(t, 0.3 + 0.7 * gust, halves & 1, PI / wheelRate(gust)); millT = t; }
+      millHalf = halves;
       // a rattlesnake warns when you pass low over its rock
       let near = -1; for (let k = 0; k < SPOTS.rattle.length; k++) { const p = SPOTS.rattle[k]; if (hypot(p[0] - cx, p[1] - cy, p[2] - cz) < 9) near = k; }
       // it starts with a few hesitant bursts, settles into a steady buzz that slowly grows, and ends in sputters
