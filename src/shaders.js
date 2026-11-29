@@ -21,6 +21,10 @@ const slotHW = (s, h, side, Hh) => {
   const u = clamp(h / Hh, 0, 1);
   return max(0.45, slotW0(s) + (3 + 0.07 * Hh) * u ** 2.2 * (1 + 0.3 * sin(s * 23 + side)) + sstep(0, 3, h) * (0.6 * sin(h * 0.5 + 4 * sin(s * 37 + side * 2.1) + side) + 0.3 * sin(h * 0.85 - s * 90 + side * 5)) + 0.25 * sin(s * 210 + h * 0.2 + side * 3));
 };
+// teddy bear cholla joints: length along the axis and sideways bend at the tip in metres at scale 1, and the widest radius;
+// then the tubercles: how many around, row spacing along the joint, how far each row turns, height, and width as a share of the spacing
+const CJ_LEN = [0.07, 0.095, 0.12, 0.145], CJ_BEND = [0.04, 0.07, 0.05, 0.03], CJ_R = 0.022;
+const CJ_AROUND = 12, CJ_ROW = 0.0095, CJ_TWIST = 0.17, CJ_TUB = 0.0022, CJ_TUBW = 0.72;
 const f1 = (v) => (Number.isInteger(v) ? v + '.' : '' + v);
 const LAYOUT = `const NM=${MESAS.length};const MS=array<vec4f,${MESAS.length * 2}>(${MESAS.map((m) => `vec4f(${m.slice(0, 4).map(f1)}),vec4f(${f1(m[4])},${f1(m[5])},0.,0.)`)});
 const ND=${DOMES.length};const DM=array<vec4f,${DOMES.length}>(${DOMES.map((d) => `vec4f(${d.map(f1)})`)});
@@ -454,14 +458,26 @@ struct TV { @builtin(position) pos: vec4f, @location(0) wp: vec3f };
 }
 
 // ---- instanced meshes: rocks, plants, set pieces, animals ----
-struct MV { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) a: vec4f, @location(3) lp: vec3f, @location(4) i2: vec4f, @location(5) ln: vec3f };
+struct MV { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) a: vec4f, @location(3) lp: vec3f, @location(4) i2: vec4f, @location(5) ln: vec3f, @location(6) q: vec4f };
 @vertex fn vsM(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) a: vec4f, @location(3) i0: vec4f, @location(4) i1: vec4f, @location(5) i2: vec4f) -> MV {
   let m = meshPos(p, n, a, i0, i1, i2);
-  var o: MV; o.wp = m.p; o.n = m.n; o.a = a; o.lp = p; o.ln = n; o.i2 = i2; o.pos = g.vp*vec4f(m.p, 1.); return o;
+  var o: MV; o.wp = m.p; o.n = m.n; o.a = a; o.lp = p; o.ln = n; o.i2 = i2; o.q = i1; o.pos = g.vp*vec4f(m.p, 1.); return o;
 }
 fn skyAt(d: vec3f, lod: f32) -> vec3f {
   let ds = transpose(mat3x3f(g.sky[0].xyz, g.sky[1].xyz, g.sky[2].xyz))*d;
   return textureSampleLevel(skyT, smp, ds, lod).rgb;
+}
+// cholla tubercles, as in world.js: height at row position r and angle phi, 0 in the grooves and 1 on top
+const CJL = array<f32, 4>(${CJ_LEN.map(f1)}); const CJB = array<f32, 4>(${CJ_BEND.map(f1)});
+fn cjTub(rows: f32, t: f32, phi: f32) -> f32 {
+  let r = t*rows; let s = phi/6.2831853*${f1(CJ_AROUND)}; let j0 = floor(r - .5);
+  var best = 9.;
+  for (var k = -1; k <= 2; k++) {
+    let j = j0 + f32(k);
+    var ds = s - .5*(j - 2.*floor(j*.5)) - ${f1(CJ_TWIST)}*j - .5; ds -= round(ds);
+    let dr = r - (j + .5); best = min(best, ds*ds + dr*dr);
+  }
+  return .5 + .5*cos(3.14159265*min(sqrt(best)/${f1(CJ_TUBW)}, 1.));
 }
 @fragment fn fsM(i: MV) -> @location(0) vec4f {
   let P = i.wp; let dist = distance(P, g.cam.xyz); let V = normalize(g.cam.xyz - P);
@@ -501,10 +517,30 @@ fn skyAt(d: vec3f, lod: f32) -> vec3f {
     s.alb *= .8 + .4*fract(i.i2.x*7.31);
   } else if (m == 1) { s.alb = vec3f(.21, .15, .10)*(.5 + nL.g) ; s.n = normalize(N + (nL.rgb - .5)*.5); }
   else if (m == 5) {
-    // cholla: straw-coloured spines catch the light around the edges
-    let rim = pow(1. - abs(dot(N, V)), 2.);
-    s.alb = mix(vec3f(.21, .22, .12), vec3f(.50, .44, .28), .25 + .75*rim)*(.7 + .5*nL.g); s.rough = .6; s.spec = .1;
-    s.fl = vec3f(.3, .25, .1)*rim;
+    // cholla: the joint shape is in tenths of the material, from 5 on tubercled meshes and from 4.6 on smooth ones
+    let tub = step(4.95, i.a.x); let v = i32(round((i.a.x - mix(4.6, 5., tub))*10.));
+    var cl = CJL; var cb = CJB;
+    let L = cl[v]; let age = clamp(i.a.y + i.i2.y, 0., 1.); let fresh = 1. - smoothstep(.3, .9, age);
+    ao *= i.i2.z;
+    // close up, the tubercles bend the normal; they fade out before a row of them is two pixels tall
+    let px = dist*2.*length(g.ry.xyz)/g.res.y;
+    let bw = tub*(1. - smoothstep(.002, .005, px));
+    if (bw > 0.) {
+      let t = clamp(i.lp.y/L, 0., 1.); let phi = atan2(i.lp.z, i.lp.x - cb[v]*L*t*t);
+      let rows = round(L/${f1(CJ_ROW)}); let pr = pow(max(sin(3.14159265*pow(t, 1.25)), 0.), .45);
+      let H = ${f1(CJ_TUB)}*min(pr*1.6, 1.); let ep = .03; let et = .04/rows;
+      let gp = H*(cjTub(rows, t, phi + ep) - cjTub(rows, t, phi - ep))/(2.*ep*max(${f1(CJ_R)}*pr, .003));
+      let gt = H*(cjTub(rows, t + et, phi) - cjTub(rows, t - et, phi))/(2.*et*L);
+      let nl = normalize(normalize(i.ln) - (vec3f(-sin(phi), 0., cos(phi))*gp + vec3f(0., gt, 0.))*bw*.6);
+      N = normalize(qrot(i.q, nl)); s.n = N;
+    }
+    // a grey-green body under dense spines that catch the light around the edges: cream on fresh joints, grey on dead ones
+    let nz = textureSampleLevel(noiseT, smp, P.xz*1.3 + P.y*.7, clamp(log2(px*1.3*256.), 0., 8.));
+    let rim = pow(1. - abs(dot(normalize(i.n), V)), 2.);
+    let body = mix(vec3f(.055, .042, .03), vec3f(.15, .18, .09), fresh);
+    let spine = mix(vec3f(.19, .16, .13), vec3f(.50, .45, .31), fresh);
+    s.alb = mix(body, spine, mix(.12, .2, fresh) + mix(.5, .7, fresh)*rim)*(.7 + .6*nz.g); s.rough = .6; s.spec = .1;
+    s.fl = vec3f(.3, .25, .1)*rim*fresh;
   } else if (m == 7) { s.alb = vec3f(.09, .08, .07)*(.35 + 1.1*nL.g)*(.6 + .8*smoothstep(.3, .7, textureSampleLevel(noiseT, smp, vec2f(i.lp.x*3. + i.lp.z*3., i.lp.y*.25), 0.).r)); s.n = normalize(N + (nL.rgb - .5)*.6); }
   else if (m == 8) {
     // rusted steel with what is left of the paint

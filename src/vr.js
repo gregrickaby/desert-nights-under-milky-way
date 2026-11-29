@@ -74,7 +74,7 @@ const xrFrame = (now, xf) => {
     rotY(em[12] - F[HX], em[13] - F[HY], em[14] - F[HZ]); F[CX] = hx + V3[0]; F[CY] = hy + V3[1]; F[CZ] = hz + V3[2];
     // the eye's off-axis projection: the same reversed-depth infinite perspective, with its centre shifted
     setView(gMain, EB, rw, rh, 1 / pr[5], pr[8], pr[9], F[SKYT], 0, 1, 0, pr[5] / pr[0]);
-    buildLists(light && i === 0);
+    buildLists(light && i === 0, i > 0);
     const enc = gpu.createCommandEncoder();
     if (hasTS) mainPass.timestampWrites = i === 0 && !light ? mainTS : undefined;
     drawScene(enc, mainPass, PMS, bgMain, bgShMain, i > 0); glare(enc); if (i === 0) meter(enc);

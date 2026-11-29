@@ -165,7 +165,7 @@ const instData = new Float32Array((nStatic + nAnimal) * IS), animData = instData
     const a = INST[n], c = a.length / IS, cell = new Int32Array(c), ord = new Int32Array(c), m = MESH[n];
     for (let i = 0; i < c; i++) { cell[i] = clamp(floor((a[i * IS] - W0) / CS), 0, CN - 1) + CN * clamp(floor((a[i * IS + 2] - W0) / CS), 0, CN - 1); ord[i] = i; }
     ord.sort((x, y) => cell[x] - cell[y]);
-    TY.set([m.first, m.count, at, c, BACK.test(n) ? 1 : 0, NOSHADOW.test(n) ? 0 : /^(sage|creosote|yucca|cholla)/.test(n) ? 45 : 110], t * 6);
+    TY.set([m.first, m.count, at, c, BACK.test(n) ? 1 : 0, NOSHADOW.test(n) ? 0 : /^(sage|creosote|yucca)/.test(n) ? 45 : 110], t * 6);
     for (let i = 0, k = 0; k <= NCELL; k++) { while (i < c && cell[ord[i]] < k) i++; TC[t * (NCELL + 1) + k] = at + i; }
     for (let i = 0; i < c; i++) instData.set(a.slice(ord[i] * IS, ord[i] * IS + IS), (at + i) * IS);
     at += c;
@@ -178,6 +178,25 @@ const instData = new Float32Array((nStatic + nAnimal) * IS), animData = instData
   });
   EGGS.forEach((k, j) => { const m = MESH[k]; TY.set([m.first, m.count, at++, 1, 1, 60], (names.length + ANK.length + j) * 6); }); }
 const instVB = buf(instData, BU.VERTEX);
+// cholla: every plant picks a tier each frame by how big a pixel is at its distance. tier 0 draws tubercled joints,
+// 1 smooth joints, 2 the plant's far mesh plus its fallen joints, 3 the far mesh alone. the nearest plants win the
+// close-up tiers. plants out of view but near enough to throw a flashlight shadow into it are drawn in the shadow pass only.
+// joint buckets are tier * 4 + shape, with 12 + shape for tier 2 beyond shadow reach and 16 + shape for shadow-only
+// joints; far buckets are template * 3 plus
+// 0 shadow-only, 1 seen and within shadow reach, 2 seen beyond it
+const NCH = CHOLLA.length / CHOLLA_IS, CH = new Float32Array(CHOLLA), CJ_CAP0 = 4, CJ_CAP1 = 16, CH_SH = 45;
+let cjMax = 0, cfMax = 0;
+for (let t = 0; t < CJ_NT; t++) cjMax = max(cjMax, CJT_O[t * 5 + 4] - CJT_O[t * 5]);
+for (let p = 0; p < NCH; p++) cfMax = max(cfMax, CJF_O[p * 4 + 4] - CJF_O[p * 4]);
+const NCJ = (CJ_CAP0 + CJ_CAP1) * cjMax + NCH * cfMax;
+const cjData = new Float32Array(NCJ * IS), cfData = new Float32Array(NCH * IS);
+const chTier = new Int8Array(NCH), chSeen = new Uint8Array(NCH), chWin = new Uint8Array(NCH), chD = new Float32Array(NCH);
+const cjN = new Int32Array(20), cjAt = new Int32Array(20), cjFill = new Int32Array(20), cfN = new Int32Array(CJ_NT * 3), cfAt = new Int32Array(CJ_NT * 3), cfFill = new Int32Array(CJ_NT * 3);
+const cjVB = gpu.createBuffer({ size: NCJ * IS * 4, usage: BU.VERTEX | BU.COPY_DST }), cfVB = gpu.createBuffer({ size: NCH * IS * 4, usage: BU.VERTEX | BU.COPY_DST });
+// first index and index count of each bucket's mesh; shadow-only joints are smooth
+const CJM = new Int32Array(40), CFM = new Int32Array(CJ_NT * 2);
+for (let k = 0; k < 20; k++) { const m = MESH[(k < 4 ? 'cjointHi' : 'cjointLo') + (k & 3)]; CJM[k * 2] = m.first; CJM[k * 2 + 1] = m.count; }
+for (let t = 0; t < CJ_NT; t++) { CFM[t * 2] = MESH['cfar' + t].first; CFM[t * 2 + 1] = MESH['cfar' + t].count; }
 // lowest and highest ground in every cell, for culling
 const cellLo = new Float32Array(NCELL).fill(1e9), cellHi = new Float32Array(NCELL).fill(-1e9);
 for (let j = 0; j < WN; j += 4) for (let i = 0; i < WN; i += 4) { const c = (i >> 7) + CN * (j >> 7), h = HT[i + j * WN]; if (h < cellLo[c]) cellLo[c] = h; if (h > cellHi[c]) cellHi[c] = h; }
@@ -357,6 +376,8 @@ const resize = () => {
   mainPass.colorAttachments[0].view = msColorV; mainPass.colorAttachments[0].resolveTarget = hdrV; mainPass.depthStencilAttachment.view = msDepthV;
 };
 let fixedSize = false, fixedW = 2560, fixedH = 1440;
+// metres per pixel at one metre from the last view set
+let VMPP = 0.001;
 // the 3:2 frame of the camera inside the window
 const layoutCam = () => {
   const cw = cv.clientWidth, ch = cv.clientHeight, fw = min(cw, ch * 1.5), m = (cw - fw) / 2;
@@ -366,6 +387,7 @@ const layoutCam = () => {
 // ---- per-view setup ----
 // Fills the uniform block for a view from camera basis B at the camera position, and extracts the frustum planes.
 const setView = (gb, B, w, h, tanY, jx, jy, skyT, ha, tw, span, asp = w / h) => {
+  VMPP = 2 * tanY / h;
   perspective(M0, tanY, asp, 0.08, jx, jy); viewFrom(M1, F[CX], F[CY], F[CZ], B, 0); mul4(M2, M0, M1); GF.set(M2, O_VP);
   rotAxis(M0, POLE[0], POLE[1], POLE[2], -7.2921e-5 * skyT); GF.set(M0, O_SKY);
   GF[O_CAM] = F[CX]; GF[O_CAM + 1] = F[CY]; GF[O_CAM + 2] = F[CZ]; GF[O_CAM + 3] = F[TIME] % 3600;
@@ -434,7 +456,71 @@ const runs = (A, n, t, vis) => {
   }
   return n;
 };
-const buildLists = (shadows) => {
+// one joint into bucket k: from a template in plant space when o is the plant's offset into CH, else copied as it is
+const cjOut = (k, A, j, o) => {
+  const s = j * IS, w = cjFill[k]++ * IS;
+  if (o < 0) { for (let c = 0; c < IS; c++) cjData[w + c] = A[s + c]; return; }
+  const S = CH[o + 3], qx = CH[o + 4], qy = CH[o + 5], qz = CH[o + 6], qw = CH[o + 7], vx = A[s] * S, vy = A[s + 1] * S, vz = A[s + 2] * S;
+  const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx), bx = A[s + 4], by = A[s + 5], bz = A[s + 6], bw = A[s + 7];
+  cjData[w] = CH[o] + vx + qw * tx + qy * tz - qz * ty; cjData[w + 1] = CH[o + 1] + vy + qw * ty + qz * tx - qx * tz; cjData[w + 2] = CH[o + 2] + vz + qw * tz + qx * ty - qy * tx;
+  cjData[w + 3] = A[s + 3] * S;
+  cjData[w + 4] = qw * bx + qx * bw + qy * bz - qz * by; cjData[w + 5] = qw * by - qx * bz + qy * bw + qz * bx;
+  cjData[w + 6] = qw * bz + qx * by - qy * bx + qz * bw; cjData[w + 7] = qw * bw - qx * bx - qy * by - qz * bz;
+  cjData[w + 8] = 0; cjData[w + 9] = A[s + 9]; cjData[w + 10] = A[s + 10]; cjData[w + 11] = CH[o + 9];
+};
+// keep the cap nearest plants of tier t, the seen ones first, and move the rest down a tier
+const chCap = (t, cap) => {
+  let n = 0;
+  for (let p = 0; p < NCH; p++) { chWin[p] = 0; if (chTier[p] === t) n++; }
+  if (n <= cap) return;
+  for (let k = 0; k < cap; k++) {
+    let b = -1;
+    for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p] && (b < 0 || chD[p] + (chSeen[p] ? 0 : 1e4) < chD[b] + (chSeen[b] ? 0 : 1e4))) b = p;
+    chWin[b] = 1;
+  }
+  for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p]) chTier[p] = t + 1;
+};
+// sort the cholla into tiers and buckets, and upload this frame's instances. keep reuses the last view's tiers,
+// so both eyes in VR draw a plant the same way; a plant only this eye sees gets at most the far mesh
+const listCholla = (shadows, keep) => {
+  const cx = F[CX], cy = F[CY], cz = F[CZ];
+  for (let p = 0; p < NCH; p++) {
+    const o = p * CHOLLA_IS, x = CH[o], y = CH[o + 1], z = CH[o + 2], d = hypot(x - cx, y - cy, z - cz), px = d * VMPP;
+    const seen = d < CH[o + 9] && boxIn(x - 1.6, y - 0.3, z - 1.6, x + 1.6, y + 3, z + 1.6);
+    let t = px < 0.005 ? 0 : px < 0.014 ? 1 : px < 0.035 ? 2 : 3;
+    if (keep) t = !seen ? -1 : chTier[p] < 0 ? max(t, 2) : chTier[p];
+    // a shadow gains nothing from the tubercles
+    else if (!seen) t = shadows && d < CH_SH ? max(t, 1) : -1;
+    chTier[p] = t; chSeen[p] = seen ? 1 : 0; chD[p] = d;
+  }
+  if (!keep) { chCap(0, CJ_CAP0); chCap(1, CJ_CAP1); }
+  cjN.fill(0); cfN.fill(0);
+  for (let p = 0; p < NCH; p++) {
+    const t = chTier[p], tm = CH[p * CHOLLA_IS + 8];
+    if (t < 0) continue;
+    const j = !chSeen[p] ? 16 : t === 2 && chD[p] >= CH_SH ? 12 : t * 4;
+    if (t >= 2) cfN[tm * 3 + (chSeen[p] ? (chD[p] < CH_SH ? 1 : 2) : 0)]++;
+    if (t <= 1) for (let v = 0; v < CJ_NV; v++) cjN[j + v] += CJT_O[tm * 5 + v + 1] - CJT_O[tm * 5 + v];
+    if (t <= 1 || (t === 2 && chSeen[p])) for (let v = 0; v < CJ_NV; v++) cjN[j + v] += CJF_O[p * 4 + v + 1] - CJF_O[p * 4 + v];
+  }
+  for (let k = 0, a = 0; k < 20; k++) { cjAt[k] = cjFill[k] = a; a += cjN[k]; }
+  for (let k = 0, a = 0; k < CJ_NT * 3; k++) { cfAt[k] = cfFill[k] = a; a += cfN[k]; }
+  for (let p = 0; p < NCH; p++) {
+    const t = chTier[p];
+    if (t < 0) continue;
+    const o = p * CHOLLA_IS, tm = CH[o + 8], j = !chSeen[p] ? 16 : t === 2 && chD[p] >= CH_SH ? 12 : t * 4;
+    if (t >= 2) {
+      const w = cfFill[tm * 3 + (chSeen[p] ? (chD[p] < CH_SH ? 1 : 2) : 0)]++ * IS;
+      for (let c = 0; c < 8; c++) cfData[w + c] = CH[o + c];
+      cfData[w + 8] = 0; cfData[w + 9] = 0; cfData[w + 10] = 1; cfData[w + 11] = CH[o + 9];
+    }
+    if (t <= 1) for (let v = 0; v < CJ_NV; v++) for (let i = CJT_O[tm * 5 + v]; i < CJT_O[tm * 5 + v + 1]; i++) cjOut(j + v, CJT, i, o);
+    if (t <= 1 || (t === 2 && chSeen[p])) for (let v = 0; v < CJ_NV; v++) for (let i = CJF_O[p * 4 + v]; i < CJF_O[p * 4 + v + 1]; i++) cjOut(j + v, CJF, i, -1);
+  }
+  if (cjFill[19]) gpu.queue.writeBuffer(cjVB, 0, cjData, 0, cjFill[19] * IS);
+  if (cfFill[CJ_NT * 3 - 1]) gpu.queue.writeBuffer(cfVB, 0, cfData, 0, cfFill[CJ_NT * 3 - 1] * IS);
+};
+const buildLists = (shadows, keep) => {
   const cx = F[CX], cz = F[CZ];
   for (let c = 0; c < NCELL; c++) {
     const x0 = W0 + (c % CN) * CS, z0 = W0 + (c >> 4) * CS, dx = max(x0 - cx, 0, cx - x0 - CS), dz = max(z0 - cz, 0, cz - z0 - CS), d = hypot(dx, dz);
@@ -463,6 +549,7 @@ const buildLists = (shadows) => {
     let n = nBoth++; DL[n * 4] = TY[t * 6]; DL[n * 4 + 1] = TY[t * 6 + 1]; DL[n * 4 + 2] = TY[t * 6 + 2]; DL[n * 4 + 3] = TY[t * 6 + 3];
     n = nSN++; DS[n * 4] = TY[t * 6]; DS[n * 4 + 1] = TY[t * 6 + 1]; DS[n * 4 + 2] = TY[t * 6 + 2]; DS[n * 4 + 3] = TY[t * 6 + 3];
   }
+  listCholla(shadows, keep);
 };
 const drawTerrain = (ps, shadow) => {
   ps.setVertexBuffer(1, chunkVB);
@@ -480,6 +567,18 @@ const drawTerrain = (ps, shadow) => {
     }
   }
 };
+// the cholla buckets. the shadow pass draws smooth joints in place of tubercled ones, plus the shadow-only plants,
+// and leaves out far meshes and fallen joints beyond its reach. leaves instVB bound again
+const drawCholla = (ps, shadow) => {
+  ps.setVertexBuffer(1, cjVB);
+  for (let k = 0; k < (shadow ? 20 : 16); k++) if (cjN[k] && !(shadow && k >= 12 && k < 16)) { const m = (shadow && k < 4 ? k + 4 : k) * 2; ps.drawIndexed(CJM[m + 1], cjN[k], CJM[m], 0, cjAt[k]); }
+  ps.setVertexBuffer(1, cfVB);
+  for (let t = 0; t < CJ_NT; t++) {
+    const b = t * 3 + (shadow ? 0 : 1), n = cfN[b] + cfN[b + 1];
+    if (n) ps.drawIndexed(CFM[t * 2 + 1], n, CFM[t * 2], 0, cfAt[b]);
+  }
+  ps.setVertexBuffer(1, instVB);
+};
 const drawRuns = (ps, A, a, b) => { for (let i = a; i < b; i++) ps.drawIndexed(A[i * 4 + 1], A[i * 4 + 3], A[i * 4], 0, A[i * 4 + 2]); };
 const shadowPass = { colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } };
 const mainPass = { colorAttachments: [{ view: null, resolveTarget: null, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }], depthStencilAttachment: { view: null, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' } };
@@ -490,14 +589,14 @@ const drawScene = (enc, pass, P, bg, bgSh, noSh) => {
     const ps = enc.beginRenderPass(shadowPass);
     ps.setBindGroup(0, bgSh);
     ps.setPipeline(shTerr); drawTerrain(ps, true);
-    ps.setPipeline(shMesh); ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32'); drawRuns(ps, DS, 0, nSN);
+    ps.setPipeline(shMesh); ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32'); drawRuns(ps, DS, 0, nSN); drawCholla(ps, true);
     ps.end();
   }
   const ps = enc.beginRenderPass(pass);
   ps.setBindGroup(0, bg);
   ps.setPipeline(P.terr); drawTerrain(ps, false);
   ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32');
-  ps.setPipeline(P.back); drawRuns(ps, DL, 0, nBack);
+  ps.setPipeline(P.back); drawRuns(ps, DL, 0, nBack); drawCholla(ps, false);
   ps.setPipeline(P.both); drawRuns(ps, DL, nBack, nBoth);
   ps.setPipeline(P.sky); ps.draw(3);
   ps.setPipeline(P.star); ps.setVertexBuffer(0, starVB); ps.draw(4, NSTAR);

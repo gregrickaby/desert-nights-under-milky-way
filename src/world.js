@@ -135,6 +135,167 @@ function buildSetPieces() {
   endMesh('tank');
 }
 
+// ---- teddy bear cholla ----
+// club-shaped joints covered in low tubercles. a plant is a dark trunk of old joints under a crowded golden crown,
+// with fallen joints around its foot. joints come in four shapes, each a tubercled mesh for close up and a smooth one
+// further out; eight template plants are grown from them, and each is also baked whole into one far mesh.
+// the joint shapes are in the layout at the top of shaders.js. joint instances use the mesh instance layout:
+// position, scale, rotation, unused, age (0 fresh, 1 dead), occlusion, fade distance
+const CJ_NV = 4, CJ_NT = 8;
+const cjRows = (v) => round(CJ_LEN[v] / CJ_ROW);
+// radius profile along the joint: closed at both ends, widest a little past the middle
+const cjProf = (t) => Math.pow(max(sin(PI * Math.pow(clamp(t, 0, 1), 1.25)), 0), 0.45);
+// tubercle height at t along the joint and angle phi around it: 0 in the grooves, 1 on top
+const cjTub = (v, t, phi) => {
+  const r = t * cjRows(v), s = (phi / TAU) * CJ_AROUND, j0 = floor(r - 0.5);
+  let best = 9;
+  for (let j = j0 - 1; j <= j0 + 2; j++) {
+    let ds = s - 0.5 * (j & 1) - CJ_TWIST * j - 0.5; ds -= round(ds);
+    const dr = r - (j + 0.5); best = min(best, ds * ds + dr * dr);
+  }
+  return 0.5 + 0.5 * cos(PI * min(sqrt(best) / CJ_TUBW, 1));
+};
+const cjPoint = (v, t, phi, bump, out) => {
+  const L = CJ_LEN[v], p = cjProf(t), R = CJ_R * p + (bump ? CJ_TUB * min(p * 1.6, 1) * cjTub(v, t, phi) : 0);
+  out[0] = CJ_BEND[v] * L * t * t + R * cos(phi); out[1] = L * t; out[2] = R * sin(phi);
+  return out;
+};
+// outward normal of the smooth club from its partial derivatives, kept off the poles where they vanish
+const cjA = [0, 0, 0], cjB = [0, 0, 0], cjC = [0, 0, 0], cjD = [0, 0, 0];
+const cjNormal = (v, t, phi, out) => {
+  const tt = clamp(t, 0.004, 0.996), e = 1e-4;
+  cjPoint(v, tt - e, phi, 0, cjA); cjPoint(v, tt + e, phi, 0, cjB); cjPoint(v, tt, phi - e, 0, cjC); cjPoint(v, tt, phi + e, 0, cjD);
+  const ux = cjB[0] - cjA[0], uy = cjB[1] - cjA[1], uz = cjB[2] - cjA[2], wx = cjD[0] - cjC[0], wy = cjD[1] - cjC[1], wz = cjD[2] - cjC[2];
+  out[0] = uy * wz - uz * wy; out[1] = uz * wx - ux * wz; out[2] = ux * wy - uy * wx;
+  return norm3(out);
+};
+const cjRot = (q, v) => {
+  const tx = 2 * (q[1] * v[2] - q[2] * v[1]), ty = 2 * (q[2] * v[0] - q[0] * v[2]), tz = 2 * (q[0] * v[1] - q[1] * v[0]);
+  return [v[0] + q[3] * tx + q[1] * tz - q[2] * ty, v[1] + q[3] * ty + q[2] * tx - q[0] * tz, v[2] + q[3] * tz + q[0] * ty - q[1] * tx];
+};
+// joint v as ns sides by nr rings, placed at p, turned by q and scaled by s. the material carries the shape in tenths,
+// from 5 on the tubercled meshes and from 4.6 on smooth ones. tubercled meshes keep smooth normals; the shader adds the bumps
+const cjMesh = (v, ns, nr, bump, p, q, s, age, ao) => {
+  const a = [0, 0, 0], n = [0, 0, 0], first = [];
+  for (let i = 0; i <= nr; i++) {
+    // rings bunch up towards the rounded ends
+    const t = 0.5 - 0.5 * cos((PI * i) / nr), neck = 0.7 + 0.3 * min(cjProf(t) * 1.6, 1);
+    for (let k = 0; k <= ns; k++) {
+      const phi = (TAU * k) / ns;
+      cjPoint(v, t, phi, bump, a); cjNormal(v, t, phi, n);
+      if (i === 0) { n[0] = 0; n[1] = -1; n[2] = 0; }
+      const w = cjRot(q, a), m = cjRot(q, n), id = vert(p[0] + w[0] * s, p[1] + w[1] * s, p[2] + w[2] * s, m[0], m[1], m[2], M_CHOLLA - (bump ? 0 : 0.4) + v * 0.1, age, ao * neck * (bump ? 0.8 + 0.2 * cjTub(v, t, phi) : 1), 0);
+      if (k === 0) first.push(id);
+    }
+  }
+  // triangles face the way the normals point; the end rings are single points, so one triangle of each quad there is left out
+  const tri = (i, j, k) => {
+    const A = i * VS, B = j * VS, C = k * VS, ux = MV[B] - MV[A], uy = MV[B + 1] - MV[A + 1], uz = MV[B + 2] - MV[A + 2], wx = MV[C] - MV[A], wy = MV[C + 1] - MV[A + 1], wz = MV[C + 2] - MV[A + 2];
+    if ((uy * wz - uz * wy) * MV[A + 3] + (uz * wx - ux * wz) * MV[A + 4] + (ux * wy - uy * wx) * MV[A + 5] >= 0) MI.push(i, j, k); else MI.push(i, k, j);
+  };
+  for (let i = 0; i < nr; i++) for (let k = 0; k < ns; k++) {
+    const a0 = first[i] + k, b0 = first[i + 1] + k;
+    if (i > 0) tri(a0, a0 + 1, b0);
+    if (i < nr - 1) tri(a0 + 1, b0 + 1, b0);
+  }
+};
+// quaternions as [x, y, z, w]
+const cjMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+// the rotation taking +y to unit vector d, then turned by roll about it
+const cjAxis = (d, roll) => {
+  const q = [d[2], 0, -d[0], 1 + d[1]], l = hypot(q[0], q[1], q[2], q[3]);
+  return cjMul(l < 1e-6 ? [1, 0, 0, 0] : q.map((c) => c / l), [0, sin(roll / 2), 0, cos(roll / 2)]);
+};
+// a direction tilted from d by angle, towards a random side
+const cjTilt = (d, angle) => {
+  const [u, w] = perp([...d]), ps = rnd() * TAU, c = cos(angle), sn = sin(angle);
+  return norm3([0, 1, 2].map((k) => d[k] * c + (u[k] * cos(ps) + w[k] * sin(ps)) * sn));
+};
+// a joint of shape v from p along d, with its tip where the next one grows
+const cjJoint = (out, p, d, v, s, age) => {
+  const q = cjAxis(d, rnd() * TAU), tip = cjRot(q, [CJ_BEND[v] * CJ_LEN[v] * s, CJ_LEN[v] * s, 0]);
+  out.push({ p, q, v, s, age });
+  return [p[0] + tip[0], p[1] + tip[1], p[2] + tip[2]];
+};
+// one plant at the origin, about size metres tall, as joints { p, q, v, s, age }
+const cjGrow = (size) => {
+  const out = [], attach = (p, tip, back) => [0, 1, 2].map((k) => tip[k] + (p[k] - tip[k]) * back);
+  // trunk: long old joints stacked nearly upright; the crown adds about half a metre over it
+  const trunkH = max(size - 0.5, size * 0.25) * (0.85 + 0.3 * rnd()), upper = [];
+  let p = [0, -0.03, 0], d = cjTilt([0, 1, 0], 0.06 * rnd());
+  while (p[1] < trunkH) {
+    const v = rnd() < 0.6 ? 3 : 2, tip = cjJoint(out, p, d, v, 1.05 + 0.25 * rnd(), 0.85 + 0.15 * rnd());
+    if (p[1] > trunkH * 0.2) upper.push([p, tip]);
+    p = attach(p, tip, 0.1); d = norm3([d[0] + (rnd() - 0.5) * 0.12, d[1] + 0.08, d[2] + (rnd() - 0.5) * 0.12]);
+  }
+  // crown: branching chains of short joints, crowded and turned upwards
+  const branch = (p0, d0, depth) => {
+    const v = rnd() < 0.45 ? 0 : rnd() < 0.75 ? 1 : 2, tip = cjJoint(out, p0, d0, v, 0.85 + 0.3 * rnd(), depth === 0 ? 0.2 + 0.25 * rnd() : 0.12 * rnd());
+    if (depth >= 4 || out.length > 140) return;
+    for (let k = depth === 0 ? 4 + (rnd() < 0.5 ? 1 : 0) : rnd() < 0.3 ? 1 : rnd() < 0.85 ? 2 : 3; k > 0; k--) {
+      const c = cjTilt(d0, (25 + 40 * rnd()) * DEG);
+      branch(attach(p0, tip, 0.08 + 0.12 * rnd()), norm3([c[0], c[1] + 0.45, c[2]]), depth + 1);
+    }
+  };
+  branch(p, d, 0);
+  // short arms all round the upper trunk, rising into the crown
+  for (const [b, tip] of upper) for (let k = 2 + floor(rnd() * 2); k > 0; k--) branch(attach(b, tip, 0.1 + 0.6 * rnd()), cjTilt([0, 1, 0], (55 + 30 * rnd()) * DEG), 1);
+  // dead joints still clinging all down the trunk, which make it dark and shaggy
+  for (let i = 0, n = out.length; i < n; i++) if (out[i].age > 0.8 && out[i].p[1] > 0.05) for (let k = 2 + floor(rnd() * 3); k > 0; k--) {
+    const j = out[i], at = rnd(), b = cjRot(j.q, [CJ_BEND[j.v] * CJ_LEN[j.v] * j.s * at * at, CJ_LEN[j.v] * j.s * at, 0]);
+    cjJoint(out, [j.p[0] + b[0], j.p[1] + b[1], j.p[2] + b[2]], cjTilt([0, rnd() < 0.5 ? 1 : -1, 0], (50 + 40 * rnd()) * DEG), rnd() < 0.5 ? 0 : 1, 0.75 + 0.25 * rnd(), 0.9 + 0.1 * rnd());
+  }
+  // crowded joints deep in the crown see less sky
+  for (const j of out) {
+    let occ = 0;
+    for (const k of out) if (k !== j) { const dx = k.p[0] - j.p[0], dy = k.p[1] - j.p[1], dz = k.p[2] - j.p[2]; occ += exp(-(dx * dx + dy * dy + dz * dz) / 0.008) * (dy > 0 ? 1.5 : 0.5); }
+    j.ao = clamp(1 / (1 + 0.3 * occ), 0.35, 1);
+  }
+  return out;
+};
+// the templates: joints in plant space grouped by shape, CJT_O[t * 5 + v] the first of shape v in template t
+let CJT, CJT_O;
+// placed plants: position, scale, rotation, template, fade distance; fallen joints in world space, grouped by plant and shape
+const CHOLLA = [], CHOLLA_IS = 10;
+let CJF, CJF_O;
+function buildCholla() {
+  const keep = seed; seed = 7177;
+  for (let v = 0; v < CJ_NV; v++) {
+    beginMesh(); cjMesh(v, 24, cjRows(v) * 2 + 6, 1, [0, 0, 0], [0, 0, 0, 1], 1, 0, 1); endMesh('cjointHi' + v);
+    beginMesh(); cjMesh(v, 12, 10, 0, [0, 0, 0], [0, 0, 0, 1], 1, 0, 1); endMesh('cjointLo' + v);
+  }
+  const T = [], O = [];
+  for (let t = 0; t < CJ_NT; t++) {
+    const js = cjGrow(0.9 + (0.9 * t) / (CJ_NT - 1));
+    beginMesh(); for (const j of js) cjMesh(j.v, 5, 4, 0, j.p, j.q, j.s, j.age, j.ao); endMesh('cfar' + t);
+    for (let v = 0; v <= CJ_NV; v++) { O.push(T.length / IS); if (v < CJ_NV) for (const j of js) if (j.v === v) T.push(j.p[0], j.p[1], j.p[2], j.s, ...j.q, 0, j.age, j.ao, 0); }
+  }
+  CJT = new Float32Array(T); CJT_O = new Int32Array(O);
+  seed = keep;
+}
+// a placed plant takes the same random draws as put(), so nothing else moves; the templates already vary in height,
+// so the 0.8 to 1.7 scale range narrows to 0.85 to 1.15
+const putCholla = (name, x, y, z, s, q, fade) => { CHOLLA.push(x, y, z, 0.85 + (s - 0.8) / 3, q[0], q[1], q[2], q[3], floor(rnd() * CJ_NT), fade); };
+// fallen joints lying around each plant's foot, browning as they age; CJF_O[p * 4 + v] is plant p's first of shape v
+function dropCholla() {
+  const keep = seed; seed = 9091;
+  const out = [], start = [];
+  for (let i = 0; i < CHOLLA.length; i += CHOLLA_IS) {
+    const x = CHOLLA[i], z = CHOLLA[i + 2], s = CHOLLA[i + 3], js = [];
+    for (let k = 3 + floor(rnd() * 7); k--;) {
+      const r = (0.2 + 0.7 * sqrt(rnd())) * s, a = rnd() * TAU, fx = x + cos(a) * r, fz = z + sin(a) * r, ay = rnd() * TAU, v = floor(rnd() * 3), sc = 0.8 + 0.3 * rnd();
+      // along the ground, tipped to its slope, half sunk at the middle
+      const sx = groundH(fx + 0.1, fz) - groundH(fx - 0.1, fz), sz = groundH(fx, fz + 0.1) - groundH(fx, fz - 0.1), dx = cos(ay), dz = sin(ay);
+      const d = norm3([dx, (dx * sx + dz * sz) * 5 + (rnd() - 0.5) * 0.2, dz]), q = cjAxis(d, rnd() * TAU), h = CJ_LEN[v] * sc * 0.5;
+      js.push({ v, a: [fx - d[0] * h, groundH(fx, fz) + CJ_R * 0.5 - d[1] * h, fz - d[2] * h, sc, ...q, 0, 0.3 + 0.6 * rnd(), 0.8, CHOLLA[i + 9]] });
+    }
+    for (let v = 0; v < CJ_NV; v++) { start.push(out.length / IS); for (const j of js) if (j.v === v) out.push(...j.a); }
+  }
+  start.push(out.length / IS);
+  CJF = new Float32Array(out); CJF_O = new Int32Array(start);
+  seed = keep;
+}
+
 // where the owl sits, in the snag's own coordinates
 let PERCH = [0, 4, 0];
 function buildPlants() {
@@ -172,13 +333,9 @@ function buildPlants() {
     if (v) { tube([0, 0, 0], [0.05, 1.7, 0.03], 0.02, 0.012, 5, M_GRASS, 0, 0.1, 1, 0.7, 0.9); for (let i = 0; i < 16; i++) blade([0.04, rr(1.1, 1.7), 0.02], rdir(-0.6), 0.1, 0.06, 0.6, 1, M_GRASS, 0.1, 0.12, 1, 0.5); }
     endMesh('yucca' + v);
   }
-  // cholla: jointed stems
-  const joint = (p, d, depth) => {
-    const L = rr(0.18, 0.28), m = [p[0] + d[0] * L * 0.5, p[1] + d[1] * L * 0.5, p[2] + d[2] * L * 0.5], q = [p[0] + d[0] * L, p[1] + d[1] * L, p[2] + d[2] * L];
-    tube(p, m, 0.03, 0.05, 6, M_CHOLLA, 0, 0, 0, 0.6, 0.9); tube(m, q, 0.05, 0.028, 6, M_CHOLLA, 0, 0, 0, 0.9, 1);
-    if (depth < 3) for (let n = depth < 2 ? 3 : 2; n--;) joint(q, norm3([d[0] * 0.4 + rr(-1, 1), d[1] * 0.4 + rr(0.1, 1), d[2] * 0.4 + rr(-1, 1)]), depth + 1);
-  };
-  beginMesh(); tube([0, -0.1, 0], [0, 0.55, 0], 0.07, 0.05, 7, M_BARK, 0, 0, 0, 0.5, 0.7); for (let n = 4; n--;) joint([0, 0.5, 0], rdir(0.4), 0); endMesh('cholla');
+  // the cholla are grown from their own seed; these draws keep the rest of the world where it was
+  for (let i = 496; i--;) rnd();
+  buildCholla();
   beginMesh();
   for (let i = 0; i < 14; i++) { const d = rdir(0.5, 0.8); blade([d[0] * 0.04, 0, d[2] * 0.04], d, rr(0.2, 0.45), 0.014, 0.7, 2, M_GRASS, 0, 0.2, 1, 0.2); }
   endMesh('grass');
@@ -379,7 +536,7 @@ function placeWorld() {
     for (let i = 0, n = 0; i < count * 60 && n < count; i++) {
       const x = rr(-500, 500), z = rr(-500, 500);
       if (maskAt(x, z, 1) > 0.15 || maskAt(x, z, 0) > 0.3 || rnd() > dens(x, z, maskAt(x, z, 2)) || slope(x, z) > 0.5 || hypot(x + 21.5, z + 28) < 8) continue;
-      n++; put(typeof name === 'string' ? name : name[n % name.length], x, groundH(x, z) - sink, z, rr(smin_, smax), quat(rnd() * TAU, rr(-0.08, 0.08), rr(-0.08, 0.08)), fade);
+      n++; (name === 'cholla' ? putCholla : put)(typeof name === 'string' ? name : name[n % name.length], x, groundH(x, z) - sink, z, rr(smin_, smax), quat(rnd() * TAU, rr(-0.08, 0.08), rr(-0.08, 0.08)), fade);
     }
   };
   const grove = (x, z) => sstep(0.5, 0.62, fbm3(x / 130 + 7, 3, z / 130, 3));
@@ -390,7 +547,8 @@ function placeWorld() {
   grow('cholla', 900, 230, (x, z, v) => 0.05 + sstep(0.45, 0.6, fbm3(x / 90, 9, z / 90 + 4, 3)) * 0.7, 0.8, 1.7);
   grow(['joshua0', 'joshua1', 'joshua2'], 300, 900, (x, z, v) => (hypot(x - 2, z + 30) < 34 || (abs(x - 2) < 30 && z < 0 && z > -200) ? 0 : 0.02 + grove(x, z)), 0.75, 1.5, 0.1);
   // a few plants by hand near the start, so the first sweep of the flashlight finds something
-  for (const [n, x, z, s] of [['joshua1', -13, -9, 1.2], ['joshua0', 17, 14, 1], ['yucca1', 7, -9, 1.1], ['cholla', -8, 6, 1.3], ['sage0', 4, -6, 1.3], ['sage1', -5, -11, 1.2], ['creosote', 12, -15, 1], ['yucca0', -10, 3, 1]]) put(n, x, groundH(x, z), z, s, quat(rnd() * TAU), 900);
+  for (const [n, x, z, s] of [['joshua1', -13, -9, 1.2], ['joshua0', 17, 14, 1], ['yucca1', 7, -9, 1.1], ['cholla', -8, 6, 1.3], ['sage0', 4, -6, 1.3], ['sage1', -5, -11, 1.2], ['creosote', 12, -15, 1], ['yucca0', -10, 3, 1]]) (n === 'cholla' ? putCholla : put)(n, x, groundH(x, z), z, s, quat(rnd() * TAU), 900);
+  dropCholla();
 
   // sounds and small lives
   for (let i = 0; i < 4000 && SPOTS.cricket.length < 48; i++) { const x = rr(-330, 330), z = rr(-330, 330); if (maskAt(x, z, 2) > 0.5 && rnd() < 0.3) SPOTS.cricket.push([x, groundH(x, z) + 0.1, z]); }
