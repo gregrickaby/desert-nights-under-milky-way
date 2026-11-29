@@ -10,7 +10,7 @@ Each element meets the cholla's bar before the next one starts (AGENTS.md step 3
 ## 1. References first
 
 - Ask for reference photos of the element at night and under a flashlight if the user hasn't sent any. Starlight and flashlight looks differ a lot.
-- Write down what the photos show in memory (`plant-references.md` or a new file): colour under warm light, silhouette, surface detail at 10 cm, 1 m and 10 m, how it moves in wind, what grows around it.
+- Write down what the photos show in your notes or agent memory: colour under warm light, silhouette, surface detail at 10 cm, 1 m and 10 m, how it moves in wind, what grows around it.
 - List the three things that would make it read as "a game render". In the past these were smooth pipe-like silhouettes, flat untextured albedo, a blown-out flashlight hotspot, sparse ground cover and over-regular procedural patterns.
 
 ## 2. Pick the geometry path
@@ -65,7 +65,7 @@ PAGE=engine node tools/verify.mjs pose x y z lx ly lz light name
 - Render at least: a close flashlight shot (under 1.5 m), a mid flashlight shot of the whole element, and a starlight shot with the flashlight off (light 0). Add a `fly` frame set with `HOLD=1 SEQ=1` if it has thin parts, to catch shimmer.
 - Open each PNG and critique it against the reference photos, not games. Name what still reads as CG: the silhouette, surface frequency, colour, specular, contact with the ground, density around it. Fix the worst one and render again. Keep going until nothing is worse than "minor".
 - Send the final renders with `SendUserFile`.
-- Don't spawn a critic subagent. The owner pays for it. Do the critique inline.
+- Don't spawn a critic subagent unless asked. Do the critique inline.
 
 ## 7. Performance
 

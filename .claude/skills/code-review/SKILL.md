@@ -63,6 +63,6 @@ npm run check 2>&1 | tail -40
 
 Fix failures and re-run until clean. Leave `npm run build` to CI.
 
-For a change to what the page shows or does, check it in Claude in Chrome at `http://localhost:8080/engine/` (or `/dev.html` for the legacy engine). Check for the server with `lsof -iTCP:8080 -sTCP:LISTEN`, and if it isn't running, start `npm run dev` in the background and leave it running. Look at the frame and the console. Don't run `tools/verify.mjs` unless the user asks. When the diff changes what a gate measures, name the gate and the command (`PAGE=engine node tools/verify.mjs views`, `bench`, `fly`) so the owner can run it against their server.
+For a change to what the page shows or does, check it in Claude in Chrome at `http://localhost:8080/engine/` (or `/dev.html` for the legacy engine). Check for the server with `lsof -iTCP:8080 -sTCP:LISTEN`, and if it isn't running, start `npm run dev` in the background and leave it running. Look at the frame and the console. Don't run `tools/verify.mjs` unless the user asks. When the diff changes what a gate measures, name the gate and the command (`PAGE=engine node tools/verify.mjs views`, `bench`, `fly`) so a maintainer can run it against their server.
 
 End with one line: `Ready to commit: yes`, or `no` and what's open.
