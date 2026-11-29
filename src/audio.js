@@ -171,13 +171,46 @@ function mkSound(ac) {
   const owl2 = voice({ wave: owlW, f: 820, Q: 0.6, p: [-190, groundH(-190, 40) + 7, 40], ref: 8, jit: 5, shim: 0.05, breath: 0.018, track: 1.18, fm: [[360, 2.5, 3], [760, 3, 1.5]], nbf: 650, rough: 3 });
   owl.g.connect(G(0.03, echoIn)); owl2.g.connect(G(0.05, echoIn));
   const pw = voice({ wave: harm(1, 0.015, 0.004), f: 4000, p: [95, 6, 130], ref: 22, jit: 5, shim: 0.04, breath: 0.008, track: 1.7, rough: 4 }); pw.g.connect(G(0.04, echoIn));
-  // the windmill: a dry bearing squeals in stick-slip judders through the steel's resonances; the pump rod clanks and the tower rings
-  const slip = nbuf(3, (d, n) => { for (let s = 0; s < n;) { const L = round(sr / rr(28, 60)), a = rr(0.3, 1); for (let i = 0; i < L && s + i < n; i++) d[s + i] = a * exp(-i / L * 5); s += L; } });
-  const mP = pan([PLACE.mill[0], groundH(...PLACE.mill) + 9.3, PLACE.mill[1]], 6, 1, bus), mG = G(0, mP), mAM = G(0.3, mG), mO = osc('sawtooth', 600);
-  src(slip, 1, G(0.7, mAM.gain)); src(wob, 31, G(70, mO.detune)); src(wob, 9, G(25, mO.detune));
-  for (const [f, q, a] of [[1150, 7, 1], [2480, 10, 0.55], [3950, 14, 0.3]]) mO.connect(BQ('bandpass', f, q, G(a, mAM)));
+  // the windmill's dry bearing, as stick-slip: the shaft grabs and lets go hundreds of times a second, and each slip kicks
+  // the steel ringing. the slip rate wanders and the grip chatters, so the squeal warbles and judders
+  const squeal = nbuf(6, (d, n) => {
+    const x = new Float32Array(n), K = 30, K2 = 90, kf = new Float32Array(K), ka = new Float32Array(K2);
+    for (let j = 0; j < K; j++) kf[j] = rr(470, 820);
+    for (let j = 0; j < K2; j++) ka[j] = rnd() < 0.15 ? rr(0.05, 0.3) : rr(0.6, 1);
+    const at = (k, u) => { const L = k.length, j = floor(u), w = 0.5 - 0.5 * cos(PI * (u - j)); return k[j % L] * (1 - w) + k[(j + 1) % L] * w; };
+    // pulse times, stretched so the gap across the loop seam is one ordinary period
+    const ts = []; let t = 0; while (t < n) { ts.push(t); t += sr / (at(kf, t / n * K) * rr(0.985, 1.015)); }
+    for (const u of ts) imp(x, n, u * n / t, at(ka, u / n * K2) * rr(0.7, 1));
+    ring(d, x, n, [[700, 2, 0.4], [1150, 30, 1], [2480, 36, 0.7], [3950, 40, 0.4], [5600, 45, 0.2]], 0.6);
+  });
+  // water pushed out of the pump pipe under the tank's surface: a low gurgle of big bubbles, each ringing at a pitch set
+  // by its size and rising as it reaches the surface
+  const pour = nbuf(8, (d, n) => {
+    for (let t = 0; t < n; t += -Math.log(1 - rnd()) * sr / 50) {
+      const f = 150 * 2 ** (rnd() * 2), tau = 2.4 / f + 0.002, L = round(tau * 5 * sr), a = rr(0.1, 1), t0 = floor(t);
+      for (let i = 0, ph = 0; i < L; i++) { const u = i / sr; ph += f * (1 + 0.1 * u / tau) / sr; d[(t0 + i) % n] += a * sin(TAU * ph) * exp(-u / tau); }
+    }
+    let m = 1e-9; for (let i = 0; i < n; i++) m = max(m, abs(d[i]));
+    for (let i = 0; i < n; i++) d[i] *= 0.6 / m;
+  });
+  // the windmill: the bearing squeals once a turn; the pump rod clanks and the tower rings, each steel mode a close pair
+  // that beats like struck steel; each upstroke pushes water into the tank; the sails whoosh as they pass
+  const mP = pan([PLACE.mill[0], groundH(...PLACE.mill) + 9.3, PLACE.mill[1]], 12, 1, bus), mG = G(0, mP);
+  const mS = src(squeal, 1, mG);
   const mK = G(0, mP); src(white, 1, BQ('bandpass', 1400, 0.8, mK)); src(brown, 1.3, BQ('lowpass', 350, 0.7, G(1.5, mK)));
-  const mR = [523, 1381, 2213, 3907, 5521].map((f) => { const g = G(0, mP); osc('sine', f * rr(0.995, 1.005), g); return g; });
+  // the clank's strike is a sharp pulse into fixed resonators, so every ring starts from the strike; each mode's gain
+  // makes up for the pulse's rolloff and the resonator's narrow band; a tiny floor keeps the filters from being
+  // treated as silent, and a bandpass passes no dc
+  const mX = G(1e-7);
+  [523, 887, 1381, 2213, 2950, 3907, 4730, 5521].forEach((f, i) => {
+    const f1 = f * rr(0.995, 1.005), tau = [1.2, 0.9, 0.7, 0.5, 0.4, 0.3, 0.25, 0.2][i], w = TAU * f1 * 1e-4, l = rr(0.4, 0.8);
+    const g = G(0.035 / (1 + i * 0.4) * tau * sqrt(1 + w * w) / 2e-4 * 2 / (1 + l), mP);
+    mX.connect(BQ('bandpass', f1, PI * f1 * tau, g)); mX.connect(BQ('bandpass', f1 + rr(0.5, 1.8), PI * f1 * tau, G(l, g)));
+  });
+  N(ConstantSourceNode, { offset: 1 }, mX);
+  const mW = G(0, pan([PLACE.tank[0], groundH(...PLACE.tank) + 0.3, PLACE.tank[1]], 6, 1, bus)); src(pour, 1, BQ('lowpass', 1400, 0.7, BQ('highpass', 90, 0.7, mW)));
+  const wS = G(0, mP), wAM = G(0.5, wS), blade = osc('sine', 1, G(0.5, wAM.gain));
+  src(white, 1, BQ('bandpass', 1100, 0.7, wAM)); src(wob, 0.3, G(0.3, blade.frequency));
   // scurrying: crunching grit underfoot (a crisp layer and a duller one), brush rustle and a pebble ticking now and then
   const grit = nbuf(3, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.08 ? (rnd() * 2 - 1) * rr(0.3, 1) : 0; });
   const crk = nbuf(4, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.006 ? (rnd() * 2 - 1) * (rnd() < 0.1 ? 1 : 0.3) : 0; });
@@ -327,10 +360,13 @@ function mkSound(ac) {
   };
   // one turn of the windmill: the bearing squeals, and half a turn later the pump rod usually clanks and the steel rings
   const creak = (t, k, turn) => {
-    const f = mO.frequency, g = mG.gain, d = rr(0.3, 0.6), f0 = rr(560, 640), a = 0.25 * k;
-    f.cancelScheduledValues(t); f.setValueAtTime(f0, t); f.exponentialRampToValueAtTime(f0 * rr(1.2, 1.4), t + d * 0.6); f.exponentialRampToValueAtTime(f0 * rr(1, 1.15), t + d);
-    g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.04); g.linearRampToValueAtTime(a * 0.8, t + d * 0.8); g.linearRampToValueAtTime(0, t + d);
-    if (rnd() < 0.7) { const tk = t + turn * 0.5; hit(mK.gain, tk, 0.5 * k, 0.02); for (let i = 0; i < mR.length; i++) hit(mR[i].gain, tk + 0.002, 0.05 * k / (1 + i * 0.5), rr(0.25, 0.6) / (1 + i * 0.3)); }
+    const r = mS.playbackRate, g = mG.gain, d = rr(0.3, 0.7), r0 = rr(0.96, 1.04), a = 0.45 * k;
+    r.cancelScheduledValues(t); r.setValueAtTime(r0, t); r.exponentialRampToValueAtTime(r0 * rr(1.02, 1.06), t + d * 0.6); r.exponentialRampToValueAtTime(r0 * rr(0.98, 1.02), t + d);
+    g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(a, t + 0.05); g.linearRampToValueAtTime(a * rr(0.5, 1), t + d * 0.7); g.linearRampToValueAtTime(0, t + d);
+    // half a turn later the rod usually clanks, and the upstroke lifts water, which reaches the tank a moment after
+    const tk = t + turn * 0.5, w = mW.gain, u = tk + 0.15, e = u + turn * rr(0.3, 0.4);
+    if (rnd() < 0.8) { hit(mK.gain, tk, 0.7 * k, 0.02); mX.gain.setValueAtTime(k, tk + 0.002); mX.gain.setTargetAtTime(1e-7, tk + 0.002, 1e-4); }
+    w.cancelScheduledValues(u); w.setValueAtTime(0, u); w.linearRampToValueAtTime(0.6 * k, u + 0.12); w.linearRampToValueAtTime(0.45 * k, e - 0.1); w.linearRampToValueAtTime(0, e);
   };
   let tOwl = 5, tCoy = 13, tPw = 22, tMill = 2, tRat = 0, ratOn = 0, ratU = 0, canyon = 0, veg = 0, last = -1;
   out.gain.setTargetAtTime(muted ? 0 : VOL, 0, 0.8);
@@ -529,6 +565,7 @@ function mkSound(ac) {
       if (t > tOwl) tOwl = this.owls(t) + rr(14, 30);
       if (t > tCoy) tCoy = this.pack(t) + rr(40, 95);
       if (t > tPw) tPw = this.poorwill(t) + rr(22, 50);
+      blade.frequency.setTargetAtTime(18 * (0.25 + 2.6 * gust) / TAU, t, 0.5); wS.gain.setTargetAtTime(0.09 * gust * gust, t, 0.5);
       if (t > tMill) {  // the windmill creaks once a turn when the wind is up
         const turn = TAU / (0.25 + 2.6 * gust) * rr(0.9, 1.1); if (gust > 0.25) creak(t, gust, turn);
         tMill = t + turn;
