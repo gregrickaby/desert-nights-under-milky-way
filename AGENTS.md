@@ -6,7 +6,7 @@ A desert night under the Milky Way, rendered in real time in the browser. The go
 
 The project is a one-file procedural demo in the spirit of [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean). [prompt.txt](prompt.txt) is the original brief and still describes what the place contains: scene, sound, critters, easter eggs, camera and VR.
 
-The current work raises fidelity inside the single file. A multi-file WebGPU rewrite was tried and dropped; its source is in git history at `2b51a14` under `engine/`. Port ideas and code from it into `src/` when they help: HDR output, the physical-unit sky and star catalogue, histogram exposure, the tubercled cholla with spines, the plated joshua tree with leaf rosettes, the great horned owl and the grass tufts. Its deferred-only passes (GTAO, contact shadows, TAAU) don't fit the forward renderer.
+The current work raises fidelity inside the single file. A multi-file WebGPU rewrite was tried and dropped; its source is in git history at `2b51a14` under `engine/`. Port ideas and code from it into `src/` when they help: the physical-unit sky and star catalogue, histogram exposure, the tubercled cholla with spines, the plated joshua tree with leaf rosettes, the great horned owl and the grass tufts. Its deferred-only passes (GTAO, contact shadows, TAAU) don't fit the forward renderer.
 
 ## Hard rules
 
@@ -28,7 +28,7 @@ When they conflict, in this order:
 
 - No garbage in the frame loop. No `new`, array or object literals, closures, spread, `map`/`filter` or template strings in the frame loop or anything it calls. Preallocate typed arrays and GPU buffers and write into them.
 - Linear HDR until the final pass. Exposure, white balance and noise come from the camera and eye model in `SH_POST`, not artistic tone curves.
-- When HDR output lands, it follows this: when `matchMedia('(dynamic-range: high)')` matches, configure the canvas as `rgba16float` with `toneMapping: { mode: 'extended' }` and `display-p3`. Otherwise tone map to SDR sRGB. Both paths share one grade, and the SDR picture must not look like a clipped HDR one. Follow a mid-session switch between displays.
+- HDR output: when `matchMedia('(dynamic-range: high)')` matches, the canvas is `rgba16float` with `toneMapping: { mode: 'extended' }` and `display-p3`; otherwise SDR sRGB. VR, the camera viewfinder and saved photos stay SDR. Both paths share one grade: the curve matches SDR through shadows and midtones, and only highlights, bright stars and their glare use the headroom. `HDR_PEAK` is an assumed headroom, since the web can't query the real one. The SDR picture must not look like a clipped HDR one. Follow a mid-session switch between displays. `?sdr` forces SDR, and `?linear` or `?encoded` overrides the canvas encoding probe.
 - Thin and small things (spines, grass, fur, stars) must stay stable in motion.
 - Audio: build the graph at init and reuse pooled voices. No `AudioNode` creation per event.
 
@@ -78,7 +78,7 @@ The three gates. Run them only when asked or when a change touches what they mea
 | `bench` | `perf-report.json` with GPU timestamps and frame times |
 | `photos`, `eggs` | Long-exposure camera shots and the hidden extras |
 
-`CHROME`, `HEADED=1`, `SIZE=WxH` and `PAGE` override the defaults. The script assumes macOS Chrome with Metal. Say which machine produced every perf number.
+`CHROME`, `HEADED=1`, `SIZE=WxH` and `PAGE` override the defaults. Renders load with `?sdr`, because `toDataURL` clips an HDR canvas; `HDR=1` keeps HDR for checking the output path itself. The script assumes macOS Chrome with Metal. Say which machine produced every perf number.
 
 - Visual: a critic subagent sees only the renders, never code or reasoning. Judge against real night and flashlight photography, not against games. Cover at least 2 sky views, 2 flashlight-on-critter views with eyeshine, 1 slot canyon view and 1 UV view, plus fly-through frames for shimmer, aliasing, popping, star flicker and banding. Iterate until nothing is above "minor".
 - Audio: no clipping, clicks, dropouts or audible loops. HRTF panning, distance falloff and reverb in the slot canyon.
@@ -96,7 +96,7 @@ The three gates. Run them only when asked or when a change touches what they mea
 - Review `.js`, `.mjs`, `.json`, `.yml` and Markdown. Skip `index.html` and `dev.html`.
 - Frame loop: no garbage in `main.js`'s frame loop or anything it calls. Buffers and typed arrays are preallocated.
 - WGSL: bind groups and struct layouts match the JS that writes them (sizes, alignment, padding, offsets). World constants come from the layout at the top of `shaders.js`.
-- Shading: linear HDR, exposure from the camera and eye model, and once HDR output lands, the SDR and HDR paths sharing one grade.
+- Shading: linear HDR, exposure from the camera and eye model, and the SDR and HDR paths sharing one grade.
 - Boundaries: zero-length vectors, the first frame, a resize or HDR display switch mid-session, VR and photo mode.
 - Leftovers: meshes, shaders, uniforms and `window.dn` hooks nothing uses.
 - Blockers: the page fails to load or throws, a missing feature breaks the page, garbage in the frame loop, a second file or a runtime dependency ships.
