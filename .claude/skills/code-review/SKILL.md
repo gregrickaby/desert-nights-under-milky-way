@@ -1,6 +1,7 @@
 ---
 name: code-review
 description: Review changed code against this repo's rules and fix what it finds before committing. Covers the new WebGPU engine's hard rules, frame-loop garbage, WGSL, JSDoc types and docs. Use when the user says "review my code", "do a code review", or "/code-review".
+model: claude-opus-5-5
 ---
 
 # Code review

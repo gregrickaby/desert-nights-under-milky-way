@@ -1,6 +1,7 @@
 ---
 name: commit
 description: Commit the working tree as small conventional commits, one per logical chunk of work. Use when the user says "commit", "micro commit", "commit this", or "/commit". Pushes straight to main and watches CI.
+model: claude-haiku-5-5
 ---
 
 # Commit
@@ -18,6 +19,7 @@ CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on ever
    ```
 
    Stop if the last command lists anything (a merge or rebase is in progress), or if `code-review` ended with `Ready to commit: no`. If you're on another branch, `git switch main` first; the uncommitted work comes along.
+
 2. Group from what you already know: each commit is one change a reviewer could revert. Tests go with their code, `package-lock.json` with `package.json`, a WGSL change with the JS that binds or feeds it, and an `AGENTS.md` status update with the step it describes. A file with two changes goes in the commit of its main one. Read a file's diff only if you don't know what changed in it. Never commit `index.html` or `dev.html` changes on their own; they go with the `src/` change that regenerated them. Never force-add gitignored files.
 3. Commit each group with `git add <paths> && git commit -m "<subject>"`. Never pass `--no-verify`. If a hook fails, fix it and retry once; otherwise stop and report.
 4. Push, then watch the CI run for the pushed commit:
