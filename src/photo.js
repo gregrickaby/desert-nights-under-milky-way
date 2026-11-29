@@ -128,7 +128,7 @@ addEventListener('keydown', (e) => {
   else if (c === 'KeyC') { if (flying) stopFlight(); setMode(mode ? 0 : 1); }
   else if (c === 'Space' && mode === 1) { startExposure(); e.preventDefault(); }
   else if (c === 'KeyG' || c === 'KeyB') { if (flying) stopFlight(); else startFlight(c === 'KeyB'); }
-  else if (/^Digit[1-6]$/.test(c)) { stopFlight(); if (mode) setMode(0); goView(+c[5] - 1); }
+  else if (/^Digit[1-8]$/.test(c)) { stopFlight(); if (mode) setMode(0); goView(+c[5] - 1); }
 });
 addEventListener('keyup', (e) => { if (e.code in KEYS) key[KEYS[e.code]] = 0; });
 addEventListener('mousemove', (e) => { if (document.pointerLockElement === cv) { F[MXA] += e.movementX; F[MYA] += e.movementY; } });
@@ -142,7 +142,7 @@ addEventListener('blur', () => key.fill(0));
 addEventListener('resize', layoutCam);
 document.addEventListener('pointerlockchange', () => { if (!auto && started) openMenu(document.pointerLockElement !== cv); });
 $('go').onclick = () => {
-  if (!started) { started = true; $('go').textContent = 'Resume'; tip('F flashlight   ·   C camera   ·   1–6 viewpoints'); }
+  if (!started) { started = true; $('go').textContent = 'Resume'; tip('F flashlight   ·   C camera   ·   1–8 viewpoints'); }
   startAudio(); lockMouse();
 };
 

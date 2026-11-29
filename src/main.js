@@ -499,7 +499,7 @@ let render = () => {
   if (read) { qBusy = true; qr.mapAsync(GPUMapMode.READ).then(qDone); }
 };
 
-// ---- viewpoints (keys 1-6) and the scripted flight ----
+// ---- viewpoints (keys 1-8) and the scripted flight ----
 // position, look-at point, flashlight (0 off, 1 on, 2 ultraviolet, 3 red); heights are above the ground
 const gy = (x, z, h) => groundH(x, z) + h;
 const VIEW = [
@@ -509,6 +509,8 @@ const VIEW = [
   [PLACE.snag[0] + PERCH[0] + 1.3, 1.75, PLACE.snag[1] + PERCH[2] + 2.3, PLACE.snag[0] + PERCH[0], PERCH[1] + 0.22, PLACE.snag[1] + PERCH[2], 1],   // the owl on its snag
   [...slotAt(0.405).flatMap((v, i) => (i ? [1.8, v] : [v])), ...slotAt(0.47).flatMap((v, i) => (i ? [9, v] : [v])), 1],     // inside the slot canyon
   [9, 0.5, -17, 9.9, 0.02, -18.4, 2],   // scorpions under ultraviolet
+  [PLACE.truck[0] - 4, 1.6, PLACE.truck[1] + 6, PLACE.truck[0], 0.8, PLACE.truck[1], 1],   // the old truck in its wash
+  [PLACE.mill[0] + 3, 1.6, PLACE.mill[1] + 19, PLACE.mill[0], 7, PLACE.mill[1], 0],      // the windmill against the core
 ];
 const goView = (i) => {
   const v = VIEW[i];

@@ -21,7 +21,7 @@ There's nothing to install, and the downloaded file works offline. You need a br
 | Move                | `W` `A` `S` `D`, up and down with `E` and `Q`, hold `Shift` to go faster                   |
 | Flashlight          | `F` on and off, `U` switches to ultraviolet, `R` to a dim red that keeps your night vision |
 | Camera              | `C` raises the camera, `Space` takes a photo                                               |
-| Viewpoints          | `1` to `6`                                                                                 |
+| Viewpoints          | `1` to `8`                                                                                 |
 | Guided flight       | `G`                                                                                        |
 | Sound               | `M` mutes                                                                                  |
 | Stats and benchmark | `H` shows frame times, `B` runs the 60 second benchmark at 2560×1440                       |
