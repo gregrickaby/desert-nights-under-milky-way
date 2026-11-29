@@ -1,7 +1,6 @@
 ---
 name: commit
 description: Commit the working tree as small conventional commits, one per logical chunk of work. Use when the user says "commit", "micro commit", "commit this", or "/commit". Pushes straight to main and watches CI.
-model: claude-haiku-5-5
 ---
 
 # Commit
