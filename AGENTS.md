@@ -1,6 +1,6 @@
 # Agent instructions
 
-A desert night under the Milky Way, rendered in real time in the browser. The goal is hyperrealism: a frame should read as a photograph of the place, not as a game. The site is live at https://gregrickaby.github.io/desert-nights-under-milky-way/, with the legacy engine at the root and the new engine at `/engine/`. [README.md](README.md) covers what the scene contains, the controls and how to run it locally.
+A desert night under the Milky Way, rendered in real time in the browser. The goal is hyperrealism: a frame should read as a photograph of the place, not as a game. The site is live at https://gregrickaby.github.io/desert-nights-under-milky-way/, with the legacy engine at the root and the new engine at `/engine/`. The project's public identity is the single self-contained `index.html`: everything made by code, in one file of about 135 KB. [README.md](README.md) leads with it and covers the scene, the controls and the build. The new engine is a separate track, mentioned only briefly there.
 
 ## Direction
 

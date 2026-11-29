@@ -4,25 +4,16 @@
 
 An American Southwest desert night that you can walk and fly through in your browser. There's no moon, just sandstone, hoodoos, Joshua trees and cholla under the Milky Way. You carry a flashlight, animals' eyes shine back at you, and a camera lets you take long exposures of the sky.
 
-WebGPU draws the picture and Web Audio makes the sound. Code generates everything else too, with no engine, library or asset files.
+All of it is made by code, with no images, 3D models or sound files. The whole desert fits in one HTML file of about 135 KB.
 
-Try it at [gregrickaby.github.io/desert-nights-under-milky-way](https://gregrickaby.github.io/desert-nights-under-milky-way/).
+## Try it
 
-You need a browser with WebGPU: a current Chrome or Edge on desktop, or Safari on macOS and iOS.
-
-## Two versions
-
-- The original, at the [site root](https://gregrickaby.github.io/desert-nights-under-milky-way/). It's complete: the whole scene, sound, animals, the camera, easter eggs and VR, in one self-contained HTML file.
-- The new engine, at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/). This rewrite, still in progress, aims for frames you could mistake for photographs. So far it has the sky, the terrain, a cholla garden, a Joshua tree grove with grass and brush, and a great horned owl.
-
-Once the new engine covers everything the original does, the original goes away.
-
-## The original
-
-1. Open the [site](https://gregrickaby.github.io/desert-nights-under-milky-way/), or download [`index.html`](index.html) and open it. The downloaded file also works offline.
+1. Open the [live site](https://gregrickaby.github.io/desert-nights-under-milky-way/), or download [`index.html`](index.html) and open it.
 2. Wait a few seconds while the desert is built, then press **Step outside**.
 
-### Controls
+There's nothing to install, and the downloaded file works offline. You need a browser with WebGPU: a current Chrome or Edge on desktop, or Safari on macOS.
+
+## Controls
 
 |                     |                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------ |
@@ -38,7 +29,7 @@ Once the new engine covers everything the original does, the original goes away.
 
 The ground and the rock walls are solid. You pass through plants, loose rocks, the arch and the hoodoos.
 
-### What's out there
+## What's out there
 
 - The Milky Way with its bright core, dust lanes and star clouds. About nine thousand bright stars twinkle near the horizon. There's green airglow, zodiacal light, and now and then a meteor or a satellite.
 - Layered sandstone: mesas and buttes, an arch that frames the galactic core from where you start, a balanced rock, hoodoo gardens and a slot canyon you can fly through.
@@ -48,7 +39,7 @@ The ground and the rock walls are solid. You pass through plants, loose rocks, t
 - Under ultraviolet light the scorpions glow cyan-green and a few pebbles fluoresce.
 - A few things that aren't on any species list. Sweep the flashlight behind rocks and the old truck, glance over your shoulder now and then, and watch the sky above the twin buttes. Turn the sound up.
 
-### The camera
+## The camera
 
 Press `C` to look through a full-frame mirrorless camera with a 16mm f/1.8 lens. Use the left and right arrows to pick a setting and up and down to change it, then press `Space`.
 
@@ -63,11 +54,11 @@ Press `C` to look through a full-frame mirrorless camera with a 16mm f/1.8 lens.
 
 A photo is a real long exposure. The scene is rendered many times while the sky turns, and the frames are added up. Then the sum is developed with shot noise, read noise, hot pixels, vignetting and the white balance you chose. You can switch the flashlight on during an exposure and move the mouse to paint the foreground with light. Press `S` on the review screen to save the photo as a PNG.
 
-### Sound
+## Sound
 
 The sound is synthesized live and placed in 3D. You hear wind that rises in gusts, sand hiss, and wind moaning through the arch and the canyon mouth. Crickets and katydids go quiet when you walk up to them. Coyotes call far off, along with an owl and a poorwill. A rattlesnake warns you if you pass low over the wrong rock, the windmill creaks, and animals scurry when they run. Inside the slot canyon everything echoes.
 
-### In VR
+## In VR
 
 With a headset connected, the menu also shows **Enter VR**. You need a browser with WebGPU and WebXR, such as Chrome on Windows with an OpenXR runtime (SteamVR, Meta Quest Link), or the Meta Quest Browser. The page has to come from HTTPS or `localhost`, not from a file.
 
@@ -83,63 +74,47 @@ With a headset connected, the menu also shows **Enter VR**. You need a browser w
 
 There's no camera, guided flight or benchmark in VR.
 
-## The new engine
+## How it works
 
-Open [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/) and click the canvas to capture the mouse.
+- The terrain is sculpted on the graphics card when the page opens and read back once for collision and for placing plants and rocks.
+- The Milky Way is painted once into a cube map. Bright stars are drawn one by one so they stay sharp and steady.
+- Arches, hoodoos, the truck and the animals are signed distance shapes, turned into meshes at load time.
+- The flashlight casts real shadows and lights the dust in its beam.
+- Everything is drawn with WebGPU directly, with no game engine or 3D library, and the sound is synthesized live with Web Audio.
 
-|            |                                                                          |
-| ---------- | ------------------------------------------------------------------------ |
-| Look       | Mouse                                                                    |
-| Move       | `W` `A` `S` `D`, up and down with `E` and `Q`, hold `Shift` to go faster |
-| Flashlight | `F`                                                                      |
-| Stats      | `H`                                                                      |
+## Make it your own
 
-Add `?debug=ao` to the address to see the ambient occlusion in place of the lit scene.
-
-How it differs from the original:
-
-- The GPU culls the scene, picks the level of detail and builds the draw lists itself. The CPU only sets a few values each frame.
-- Shading runs in linear HDR in physical units, with exposure from a camera model. On HDR displays, highlights such as the flashlight hotspot and bright stars go above normal white.
-- Temporal anti-aliasing keeps spines, leaves, grass and stars steady in motion. The scene renders at a resolution that follows the GPU's frame time and is upscaled to the screen.
-- There are three detail tiers. High targets current desktop GPUs at 120 fps, Medium targets Apple Silicon laptops at 60 fps, and Low targets recent iPhones at 60 fps. The page picks one from a short GPU test at startup.
-- The cholla has tubercled joints and thousands of translucent spines per plant. The Joshua trees have plated bark and leaf rosettes that move in the wind. The owl blinks, breathes and turns its head to follow you, and its eyes shine in the flashlight.
-
-## Run it locally
-
-You need [Node.js](https://nodejs.org/) 24 or newer.
+The readable source is in [`src`](src). To change something and rebuild `index.html`, you need [Node.js](https://nodejs.org/) 24 or newer:
 
 ```bash
 npm install
-npm run dev
+npm run build
 ```
 
-Then open `http://localhost:8080/` for the original or `http://localhost:8080/engine/` for the new engine. The new engine has no build step, so edits show up on reload.
+That writes a new `index.html`. `npm run build:readable` writes an unminified version, which is easier to debug. `npm run build:dev` writes `dev.html` with extra tools for capturing frames, and `npm run verify` drives it in Chrome to render views, flights, benchmarks and audio reports into `verification`. [`tools/verify.mjs`](tools/verify.mjs) expects Chrome on macOS; set `CHROME` to point it at another install.
 
-| Command             | What it does                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `npm run dev`       | Serves the project at `http://localhost:8080`                                                 |
-| `npm run check`     | Type-checks the new engine and runs the unit tests                                            |
-| `npm run build`     | Rebuilds the original's `index.html` from [`src`](src). `build:readable` skips minification   |
-| `npm run build:dev` | Writes `dev.html`, the original with extra capture tools                                      |
-| `npm run verify`    | Drives Chrome to render fixed views, flights, benchmarks and audio reports into `verification` |
+`npm run dev` serves the project at `http://localhost:8080` if you'd rather not open the file directly.
 
-[`tools/verify.mjs`](tools/verify.mjs) expects Chrome on macOS. Set `CHROME` to point it at another install, and `PAGE=engine` to test the new engine.
-
-## Project layout
-
-| Path | What's inside |
+| File | What's inside |
 | --- | --- |
-| [`engine`](engine) | The new engine: plain ES modules and WGSL shaders, served as they are |
-| [`engine/shaders`](engine/shaders) | One WGSL file per render pass |
-| [`test`](test) | Unit tests for the new engine's CPU code: math, the world layout, scene building, the plants and the owl |
-| [`src`](src) | The original engine's source. Start with [`src/world.js`](src/world.js) |
-| [`template.html`](template.html), [`build.mjs`](build.mjs) | Build the original into one `index.html` |
-| [`tools`](tools) | The dev server and the verification script |
-| [`docs`](docs) | The README screenshot. To render it again, run `npm run build:dev`, then `node tools/verify.mjs views 0` |
+| [`src/world.js`](src/world.js) | Rock shapes, plants, animals, the truck and windmill, and where everything stands. A good place to start |
+| [`src/shaders.js`](src/shaders.js) | The world layout at the top, then the look: terrain, sandstone, sky, flashlight and the camera's development step |
+| [`src/main.js`](src/main.js) | The renderer, movement, viewpoints, the flight path and the animals' behavior |
+| [`src/photo.js`](src/photo.js) | The camera, input and the built-in benchmark |
+| [`src/audio.js`](src/audio.js) | The soundscape |
+| [`src/eggs.js`](src/eggs.js) | The things that aren't on any species list |
+| [`src/vr.js`](src/vr.js) | VR: the headset session, both eyes and the controllers |
+| [`src/math.js`](src/math.js) | Noise, matrices and mesh-building helpers |
+| [`src/dev.js`](src/dev.js) | Capture and report tools, only in `dev.html` |
+| [`template.html`](template.html), [`build.mjs`](build.mjs) | The page around the scene, and the build that packs it all into `index.html` |
 | [`prompt.txt`](prompt.txt) | The brief the project started from |
-| [`AGENTS.md`](AGENTS.md) | The project's rules and engine status. It's written for coding agents, but people can read it too |
+| [`docs`](docs) | The README screenshot. To render it again, run `npm run build:dev`, then `node tools/verify.mjs views 0` |
 
-Each push to `main` runs the checks and deploys the site to GitHub Pages.
+Each push to `main` deploys the site to GitHub Pages.
+
+## A new engine
+
+[`engine`](engine) holds an experimental rewrite that chases photorealism and isn't bound to one file. It's a separate project in early days. You can try it at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/), and [`AGENTS.md`](AGENTS.md) tracks its progress.
 
 ## Credits
 
