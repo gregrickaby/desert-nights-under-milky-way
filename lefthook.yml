@@ -1,0 +1,6 @@
+$schema: 'https://json.schemastore.org/lefthook.json'
+
+pre-push:
+  commands:
+    check:
+      run: npm run check
