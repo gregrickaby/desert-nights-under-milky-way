@@ -10,6 +10,8 @@ const MESAS = [
   [-170, -345, 55, 48, 0.3, 112], [185, -370, 40, 44, 0, 86], // twin buttes flanking the core
   [125, 190, 30, 26, 0.8, 40], [-335, 95, 62, 40, 1.1, 60], [385, 255, 72, 60, 0.4, 66], [-430, -360, 50, 50, 0, 75], [40, -470, 80, 40, 0.2, 48],
 ];
+// the great horned owl: neck pivot, eye (x, y, z, radius) in model space with the feet at the origin, how far the head turns, and the scale it stands at
+const OWL = { pivot: [0, 0.335, -0.006], eye: [0.036, 0.413, 0.034, 0.0175], turn: 2.3, scale: 1.2 };
 // slickrock domes: centre x, z, radius, height
 const DOMES = [[-120, -110, 28, 9], [-150, -80, 22, 7], [-95, -140, 35, 11], [-170, -130, 26, 8], [-60, -95, 18, 5], [4, -47, 30, 2.6], [70, -120, 24, 6], [-205, -95, 20, 6]];
 // slot canyon centre line through the east mesa, s = 0 (west mouth) .. 1 (east mouth)
@@ -829,15 +831,28 @@ fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
     s.alb = mix(base, vec3f(.34, .31, .27), smoothstep(.1, -.5, i.ln.y))*(.6 + .7*nL.g); s.rough = .95;
     s.alb += vec3f(.1, .09, .07)*pow(1. - abs(dot(N, V)), 3.);
   } else if (m == 13) {
-    // great horned owl: mottled back, barred belly, rusty face, pale throat
+    // great horned owl: mottled back, barred belly, rusty facial disk, pale throat, yellow eyes, dark beak and talons
+    let pa = i32(i.a.y + .5);
+    let hp = i.lp + select(vec3f(0.), vec3f(${OWL.pivot.map((d) => d.toFixed(4))}), pa == 1 || pa == 2 || pa == 3 || pa == 5);
     let front = smoothstep(0., .5, i.ln.z);
-    let bars = smoothstep(.3, .7, fract(i.lp.y*24. + nL.r*2.2 + abs(i.lp.x)*7.));
-    var c = mix(vec3f(.07, .055, .04), vec3f(.20, .16, .11), smoothstep(.3, .7, nL.g));
-    c = mix(c, mix(vec3f(.06, .045, .035), vec3f(.17, .14, .10), bars), front*step(i.lp.y, .33));
-    c = mix(c, vec3f(.24, .15, .08)*(.7 + .6*nL.g), front*smoothstep(.36, .39, i.lp.y)*smoothstep(.5, .46, i.lp.y));
-    c = mix(c, vec3f(.26, .24, .21), front*smoothstep(.31, .335, i.lp.y)*smoothstep(.365, .345, i.lp.y));
-    c = mix(c, vec3f(.05, .04, .03)*(.6 + 1.2*nL.g), smoothstep(.075, .1, abs(i.lp.x))*step(i.lp.y, .37));   // darker folded wings
+    let mott = smoothstep(.3, .7, nL.g);
+    var c = mix(vec3f(.07, .055, .04), vec3f(.20, .16, .11), mott);
+    let bars = smoothstep(.3, .7, fract(hp.y*70. + nL.r*.9 + nL.a*.5 + abs(hp.x)*3.));
+    c = mix(c, mix(vec3f(.03, .024, .018), vec3f(.15, .12, .085), bars), front*step(hp.y, .33)*step(f32(pa), .5));
+    let q = length(vec2f(hp.x/.075, (hp.y - ${(OWL.eye[1] - 0.012).toFixed(4)})/.06));
+    let hd = step(.5, f32(pa))*step(f32(pa), 1.5);
+    c = mix(c, vec3f(.22, .135, .07)*(.7 + .6*nL.g), front*(1. - smoothstep(.85, 1., q))*hd);
+    c = mix(c, vec3f(.035, .026, .02), smoothstep(.8, .95, q)*(1. - smoothstep(1., 1.2, q))*front*hd);
+    c = mix(c, vec3f(.22, .2, .16), front*smoothstep(.315, .335, hp.y)*smoothstep(.36, .345, hp.y)*step(f32(pa), .5)*step(abs(hp.x), .05));
+    c = mix(c, vec3f(.05, .04, .03)*(.6 + 1.2*nL.g), smoothstep(.075, .1, abs(hp.x))*step(hp.y, .37)*step(f32(pa), .5));
     s.alb = c*.72; s.rough = .95; s.n = normalize(N + (nL.rgb - .5)*.5);
+    if (pa == 2) {
+      let iris = smoothstep(.45, .6, i.ln.z); let pupil = smoothstep(.9, .94, i.ln.z);
+      s.alb = mix(vec3f(.02), mix(vec3f(.8, .5, .03), vec3f(.55, .3, .02), smoothstep(.6, .9, i.ln.z)), iris)*(1. - pupil) + vec3f(.002)*pupil;
+      s.spec = 1.5; s.rough = .12; s.n = N;
+    } else if (pa == 3 || pa == 4) { s.alb = vec3f(.03, .03, .035); s.spec = .3; s.rough = .4; s.n = N; }
+    else if (pa == 6) { s.alb = vec3f(.17, .13, .09)*(.7 + .6*nL.g); }
+    else if (pa == 5) { s.alb = mix(vec3f(.05, .035, .025), vec3f(.2, .13, .08), smoothstep(.3, .8, nL.g)); }
   }
   else if (m == 14) { s.alb = vec3f(.32, .22, .10); s.spec = .3; s.rough = .3; s.fl = vec3f(.10, 1., .60)*.075; }
   else if (m == 17) {

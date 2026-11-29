@@ -565,20 +565,7 @@ function buildAnimals() {
     return smin(d, sdEll(x, y - 0.047, z + 0.2, 0.008, 0.008, 0.018), 0.006);
   }, [-0.05, -0.004, -0.23, 0.05, 0.085, 0.08], [26, 24, 80], () => [M_FUR, 0, 0]);
   endMesh('rat');
-  beginMesh();
-  nets((x, y, z) => {
-    const ax = abs(x);
-    let d = smin(sdEll(x, y - 0.23, z, 0.118 - 0.12 * (0.23 - y) * (y < 0.23 ? 1 : 0), 0.2, 0.105), sdEll(x, y - 0.415, z - 0.005, 0.1, 0.085, 0.088), 0.035);
-    d = smin(d, sdEll(ax - 0.046, y - 0.425, z - 0.066, 0.058, 0.06, 0.036), 0.008);          // facial discs
-    d = smin(d, sdCap(ax, y, z, 0.06, 0.475, 0.01, 0.105, 0.565, -0.02, 0.022, 0.004), 0.012);  // ear tufts
-    d = smin(d, sdCap(x, y, z, 0, 0.412, 0.092, 0, 0.38, 0.108, 0.015, 0.004), 0.006);         // beak
-    d = smin(d, sdEll(ax - 0.108, y - 0.21, z + 0.025, 0.046, 0.185, 0.1), 0.006);               // folded wings
-    d = smin(d, sdEll(x, y - 0.02, z + 0.085, 0.06, 0.1, 0.022), 0.02);                        // tail
-    d = smin(d, sdCap(ax, y, z, 0.04, 0.05, 0.02, 0.04, 0.0, 0.04, 0.024, 0.02), 0.01);
-    for (let t = -1; t <= 1; t++) d = min(d, sdCap(ax, y, z, 0.04, 0.0, 0.04, 0.04 + t * 0.022, -0.012, 0.085, 0.009, 0.004));
-    return d;
-  }, [-0.16, -0.05, -0.15, 0.16, 0.59, 0.15], [46, 80, 42], () => [M_FEATHER, 0, 0]);
-  endMesh('owl');
+  buildOwl();
   beginMesh();
   nets((x, y, z) => {
     const ax = abs(x);
@@ -592,6 +579,136 @@ function buildAnimals() {
     return d;
   }, [-0.036, -0.002, -0.05, 0.036, 0.054, 0.054], [44, 34, 62], () => [M_CHITIN, 0, 0]);
   endMesh('scorp');
+}
+
+// ---- the great horned owl: a feathered body and a separate head that turns on the neck ----
+// model space has the feet on the perch at the origin, +y up and the owl facing +z. the head mesh is built
+// round its neck pivot. the vertex weight carries the part for the plumage in fsM
+const O_BODY = 0, O_HEAD = 1, O_EYE = 2, O_BEAK = 3, O_TALON = 4, O_TUFT = 5, O_FOOT = 6;
+const owHash = (x, y) => { const v = sin(x * 127.1 + y * 311.7) * 43758.5453; return v - floor(v); };
+// noise that wraps round u, so the seam at the back of each surface closes
+const owRound = (u, v, a, b, o = 0) => { const r = a / TAU, p = u * TAU; return vnoise(cos(p) * r + o, sin(p) * r, v * b); };
+// an upright egg widest at the folded wings, a chest that bulges forward and a tail running down behind. u goes
+// round from the front, v from the belly to the neck
+const owBody = (u, v) => {
+  const phi = u * TAU, cf = cos(phi), sf = sin(phi);
+  const y = mix(0.018, 0.38, (1 - cos(PI * v)) / 2);
+  const s = pow(max(sin(PI * v), 0), v > 0.5 ? 0.3 : 0.7);
+  const w = 0.118 * s * (0.8 + 0.24 * sstep(0.15, 0.62, v) - 0.04 * sstep(0.75, 1, v));
+  let d = 0.1 * s * (0.86 + 0.1 * sstep(0.2, 0.55, v));
+  const front = max(cf, 0), back = max(-cf, 0);
+  d *= 1 + 0.16 * front * sstep(0.25, 0.55, v) * (1 - sstep(0.7, 0.95, v)) - 0.12 * back;
+  let px = sf * w, py = y, pz = cf * d - 0.012;
+  const tail = back * back * (1 - sstep(0.08, 0.5, v));
+  py -= 0.17 * tail; pz -= 0.06 * tail; px *= 1 - 0.45 * tail;
+  const fluff = front * front * sstep(0, 0.08, v) * (1 - sstep(0.08, 0.3, v));
+  return [px, py - 0.008 * fluff, pz + 0.03 * fluff];
+};
+// the folded wings stand off the body with a soft lip where the flank feathers tuck over
+const owWing = (u, v) => {
+  const phi = u * TAU, a = abs(atan2(sin(phi), cos(phi)));
+  const edge = 0.95 + 0.12 * (vnoise(v * 9, 3.1, 0) - 0.5) - 0.25 * sstep(0.55, 0.9, v);
+  const across = sstep(edge, edge + 0.07, a) * (1 - 0.35 * sstep(edge + 0.4, PI, a));
+  return 0.011 * across * sstep(0.1, 0.24, v) * (1 - sstep(0.8, 0.94, v));
+};
+// loose contour feathers break the outline, longer on the belly and flanks
+const owFringe = (u, v) => (0.0035 + 0.003 * max(cos(u * TAU), 0)) * (owRound(u, v, 70, 34) - 0.5) + 0.002 * (owRound(u, v, 150, 70, 5) - 0.5);
+// a broad round head with a flat facial disk dished between a raised ruff, cupped round each eye
+const owHead = (u, v) => {
+  const phi = u * TAU, cf = cos(phi), sf = sin(phi), th = PI * v, s = pow(sin(th), v < 0.5 ? 0.65 : 1);
+  let px = sf * s * 0.099, py = OWL.pivot[1] + 0.072 - cos(th) * (v < 0.5 ? 0.088 : 0.08), pz = cf * s * 0.082 + 0.002;
+  const flat = 0.04, z0 = pz;
+  if (pz > flat) pz = flat + (pz - flat) * 0.32;
+  const qy = (py - (OWL.eye[1] - 0.012)) / 0.06, q = hypot(px / 0.075, qy);
+  pz += sstep(0.012, 0.034, z0) * (0.006 * exp(-(((q - 1) / 0.13) ** 2)) * (1 - 0.8 * sstep(0.2, 0.8, qy)) - 0.004 * (1 - sstep(0.45, 0.95, q)));
+  for (const m of [-1, 1]) { const r = hypot(px - m * OWL.eye[0], py - OWL.eye[1]); pz -= 0.006 * exp(-r * r / 0.0005) * sstep(0, 0.03, z0); }
+  px *= 1 + 0.06 * sstep(0.45, 0.68, v) * (1 - sstep(0.72, 0.95, v));
+  py -= 0.01 * sstep(0.7, 1, v) * exp(-((px / 0.045) ** 2)) * (0.6 + 0.4 * max(cf, 0));
+  return [px, py, pz];
+};
+// feathers lie in soft overlapping rows, so the outline breaks up but no crease runs round the bird
+const owShingle = (u, v, around, rows, amp) => {
+  const w = v * rows + 0.9 * owRound(u, v, 7, 2.3), fb = w - floor(w), fa = u * around + 0.5 * (floor(w) % 2), f2 = fa - floor(fa);
+  return amp * 4 * fb * (1 - fb) * (1 - 0.6 * (2 * f2 - 1) * (2 * f2 - 1));
+};
+const owSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+// a closed surface over u around and v from pole to pole, normals by finite differences turned away from centre c
+function owSurface(P, nu, nv, part, c, shift) {
+  const e = 1e-3, base = MV.length / VS;
+  const nrm = (u, v) => {
+    const vv = min(max(v, 2 * e), 1 - 2 * e);
+    const n = norm3(cross(owSub(P(u + e, vv), P(u - e, vv)), owSub(P(u, vv + e), P(u, vv - e))));
+    const o = owSub(P(u, vv), typeof c === 'function' ? c(u, vv) : c);
+    return o[0] * n[0] + o[1] * n[1] + o[2] * n[2] < 0 ? [-n[0], -n[1], -n[2]] : n;
+  };
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = i / nu, v = j / nv, p = P(u, v), n = nrm(u, v);
+    vert(p[0] - shift[0], p[1] - shift[1], p[2] - shift[2], n[0], n[1], n[2], M_FEATHER, part, 1, 0);
+  }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = base + j * (nu + 1) + i, b = a + nu + 1;
+    if (j > 0) MI.push(a, a + 1, b);
+    if (j < nv - 1) MI.push(a + 1, b + 1, b);
+  }
+}
+// the surface P moved by h(u, v) along its normal
+const owDisplaced = (P, h, c) => {
+  const e = 1e-3;
+  return (u, v) => {
+    const vv = min(max(v, 2 * e), 1 - 2 * e);
+    const n = norm3(cross(owSub(P(u + e, vv), P(u - e, vv)), owSub(P(u, vv + e), P(u, vv - e)))), p = P(u, v), o = owSub(P(u, vv), c);
+    const k = h(u, v) * (o[0] * n[0] + o[1] * n[1] + o[2] * n[2] < 0 ? -1 : 1);
+    return [p[0] + n[0] * k, p[1] + n[1] * k, p[2] + n[2] * k];
+  };
+};
+// a tapered tube along a curve with half-widths a(t) and b(t), pinched shut at both ends
+function owTube(c, a, b, nu, nv, part, shift, side = [1, 0, 0]) {
+  owSurface((u, v) => {
+    const t = min(max(v, 0), 1), p = c(t), d = norm3(owSub(c(min(t + 0.01, 1)), c(max(t - 0.01, 0))));
+    const s1 = norm3(cross(d, side)), s2 = norm3(cross(s1, d)), ang = -u * TAU, cap = t <= 0 || t >= 1 ? 0 : 1;
+    const ka = sin(ang) * a(t) * cap, kb = cos(ang) * b(t) * cap;
+    return [p[0] + s2[0] * ka + s1[0] * kb, p[1] + s2[1] * ka + s1[1] * kb, p[2] + s2[2] * ka + s1[2] * kb];
+  }, nu, nv, part, (u, v) => c(min(max(v, 0), 1)), shift);
+}
+const owBez = (p0, p1, p2) => (t) => [0, 1, 2].map((k) => (1 - t) * (1 - t) * p0[k] + 2 * (1 - t) * t * p1[k] + t * t * p2[k]);
+
+function buildOwl() {
+  const o0 = [0, 0, 0], c0 = [0, 0.19, -0.01];
+  // body, feathered feet and talons over the front of the perch
+  beginMesh();
+  const lump = (u, v) => 0.006 * (owRound(u, v, 18, 9) - 0.5) + 0.004 * (owRound(u, v, 41, 23, 7) - 0.5) + 0.002 * (owRound(u, v, 90, 50, 3) - 0.5);
+  owSurface(owDisplaced(owBody, (u, v) => lump(u, v) + owWing(u, v) + owFringe(u, v) + owShingle(u, v, 34, 26, 0.0015), c0), 112, 84, O_BODY, c0, o0);
+  for (const s of [-1, 1]) {
+    const fx = s * 0.032;
+    owTube(owBez([fx, 0.032, 0.03], [fx, 0.018, 0.044], [fx, 0.009, 0.056]), (t) => 0.011 * (1 - 0.3 * t), (t) => 0.009 * (1 - 0.3 * t), 12, 6, O_FOOT, o0);
+    for (let k = -1; k <= 1; k++) {
+      const tx = fx + k * 0.009 + s * 0.003 * k * k, a0 = [fx + k * 0.003, 0.012, 0.05], toe = [tx + k * 0.003, 0.008, 0.068 - 0.004 * k * k];
+      owTube(owBez(a0, [tx, 0.011, 0.06], toe), (t) => 0.0058 * (1 - 0.25 * t) * (1 + 0.25 * (owHash(k + 3 * s, floor(t * 6)) - 0.5)), (t) => 0.0048 * (1 - 0.25 * t), 10, 6, O_FOOT, o0);
+      owTube(owBez([toe[0], toe[1] + 0.001, toe[2] - 0.002], [toe[0] + k * 0.002, toe[1] + 0.001, toe[2] + 0.011], [toe[0] + k * 0.003, toe[1] - 0.016, toe[2] + 0.014]), (t) => 0.0034 * (1 - 0.8 * t) + 0.0005, (t) => 0.003 * (1 - 0.8 * t) + 0.0005, 8, 8, O_TALON, o0);
+    }
+  }
+  endMesh('owl');
+  // head, ear tufts, eyes and beak around the neck pivot
+  beginMesh();
+  const sh = OWL.pivot, hc = [0, sh[1] + 0.07, 0];
+  owSurface(owDisplaced(owHead, (u, v) => 0.0025 * (owRound(u, v, 20, 10) - 0.5) + owShingle(u, v, 30, 16, 0.0018) * sstep(0.15, 0.4, v), hc), 72, 48, O_HEAD, hc, sh);
+  // ear tufts: a loose fan of narrow feathers of uneven length, leaning out and back
+  for (const s of [-1, 1]) for (let f = 0; f < 6; f++) {
+    const q = f / 5, j = owHash(f * 7 + 1, s + 2), len = (0.6 + 0.4 * q) * (0.85 + 0.3 * j), lean = 0.12 + 0.35 * q + 0.1 * (j - 0.5);
+    const bx = s * (0.04 + 0.016 * q), by = sh[1] + 0.124 + 0.004 * q, bz = 0.026 - 0.012 * q;
+    const dx = s * sin(lean) * 0.085 * len, dy = cos(lean) * 0.085 * len;
+    owTube(owBez([bx, by, bz], [bx + dx * 0.4, by + dy * 0.55, bz - 0.004], [bx + dx, by + dy, bz - 0.016 * len]), (t) => 0.0018 * (1 - t) + 0.0004,
+      (t) => 0.0075 * pow(max(1 - t, 0), 0.8) * (0.7 + 0.6 * sstep(0, 0.25, t)) + 0.0006, 6, 8, O_TUFT, sh, [0, 0, 1]);
+  }
+  // eyes: big round globes set into the facial disk
+  for (const s of [-1, 1]) {
+    const ex = s * OWL.eye[0], ey = OWL.eye[1], ez = OWL.eye[2], r = OWL.eye[3];
+    owSurface((u, v) => { const phi = u * TAU, th = PI * v; return [ex + sin(th) * cos(phi) * r, ey + sin(th) * sin(phi) * r, ez - cos(th) * r]; }, 24, 14, O_EYE, [ex, ey, ez], sh);
+  }
+  // the hooked beak, mostly buried in the facial bristles
+  const by = OWL.eye[1] - 0.018;
+  owTube(owBez([0, by + 0.004, 0.042], [0, by - 0.002, 0.058], [0, by - 0.02, 0.06]), (t) => 0.0075 * (1 - 0.85 * t) + 0.0005, (t) => 0.007 * (1 - 0.85 * t) + 0.0005, 12, 10, O_BEAK, sh);
+  endMesh('owlhead');
 }
 
 // things that are not on any species list
@@ -663,7 +780,8 @@ function placeWorld() {
   put('wheel', PLACE.mill[0], G(PLACE.mill) + 9.32, PLACE.mill[1] + 0.52, 1, quat(0));
   put('tank', PLACE.tank[0], G(PLACE.tank) - 0.12, PLACE.tank[1], 1, quat(0));
   put('snag', PLACE.snag[0], G(PLACE.snag), PLACE.snag[1], 1, quat(0));
-  put('owl', PLACE.snag[0] + PERCH[0], G(PLACE.snag) + PERCH[1] - 0.05, PLACE.snag[1] + PERCH[2], 1.2, quat(0));
+  put('owl', PLACE.snag[0] + PERCH[0], G(PLACE.snag) + PERCH[1] - 0.05, PLACE.snag[1] + PERCH[2], OWL.scale, quat(0));
+  put('owlhead', PLACE.snag[0] + PERCH[0], G(PLACE.snag) + PERCH[1] - 0.05 + OWL.pivot[1] * OWL.scale, PLACE.snag[1] + PERCH[2] + OWL.pivot[2] * OWL.scale, OWL.scale, quat(0));
 
   // hoodoo gardens
   for (const [cx, cz, r, n] of [[-130, 150, 62, 46], [70, -160, 36, 15], [-240, -40, 42, 17], [200, 110, 46, 20], [-20, 210, 42, 15]]) {

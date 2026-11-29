@@ -806,6 +806,7 @@ const flyAt = (t) => {
 const AS = 10, AD = new Float32Array(AN.length * AS);
 AN.forEach((a, i) => { AD[i * AS] = a.home[0]; AD[i * AS + 1] = a.home[1]; AD[i * AS + 2] = rnd() * TAU; AD[i * AS + 4] = rnd() * 4; });
 const owlPos = [PLACE.snag[0] + PERCH[0], groundH(PLACE.snag[0], PLACE.snag[1]) + PERCH[1] - 0.02, PLACE.snag[1] + PERCH[2]];
+const OWL_EYE = [OWL.eye[0] * OWL.scale, (OWL.eye[1] - OWL.pivot[1]) * OWL.scale, (OWL.eye[2] + OWL.eye[3]) * OWL.scale];
 let owlYaw = 0, nGlow = 0, scurry = (x, y, z, big) => {}, sting = (k) => {}, scare = () => {}, scareIn = () => -1e9, ufoSound = (x, y, z) => {}, beamSound = (x, y, z) => {}, eggSim = (dt) => {};
 const eye = (x, y, z, size, col, kind, dx, dy, dz) => {
   if (nGlow >= NDYN) return; const o = nGlow++ * 12;
@@ -857,9 +858,9 @@ const simulate = (dt) => {
     }
   }
   // the owl turns its head to whoever is looking, and coyotes watch from a distance
-  let dh = atan2(cx - owlPos[0], cz - owlPos[2]) - owlYaw; dh -= round(dh / TAU) * TAU; owlYaw += clamp(dh, -dt * 1.5, dt * 1.5);
-  const os = sin(owlYaw), oc = cos(owlYaw);
-  for (let m = -1; m <= 1; m += 2) eye(owlPos[0] + oc * 0.05 * m + os * 0.108, owlPos[1] + 0.515, owlPos[2] - os * 0.05 * m + oc * 0.108, 0.05, OWLC, 0, os, 0, oc);
+  const want = atan2(cx - owlPos[0], cz - owlPos[2]); owlYaw += clamp(clamp(want, -OWL.turn, OWL.turn) - owlYaw, -dt * 1.5, dt * 1.5);
+  const os = sin(owlYaw), oc = cos(owlYaw), nx = OWL.pivot[2] * OWL.scale;
+  for (let m = -1; m <= 1; m += 2) eye(owlPos[0] + oc * OWL_EYE[0] * m + os * (OWL_EYE[2] - nx), owlPos[1] + OWL.pivot[1] * OWL.scale - 0.03 + OWL_EYE[1], owlPos[2] + nx - os * OWL_EYE[0] * m + oc * (OWL_EYE[2] - nx), 0.05, OWLC, 0, os, 0, oc);
   for (let i = 0; i < COY.length; i++) {
     const x = COY[i][0], z = COY[i][1], dx = cx - x, dz = cz - z, d = hypot(dx, dz) || 1, y = groundH(x, z) + 0.55 + 0.05 * sin(F[TIME] * 0.3 + i);
     if (d < 38) { const a = atan2(-dx, -dz) + rr(-1, 1); COY[i][0] = clamp(x + sin(a) * 90, -400, 400); COY[i][1] = clamp(z + cos(a) * 90, -400, 400); }
@@ -875,14 +876,14 @@ const simulate = (dt) => {
   for (let o = nGlow * 12; o < NDYN * 12; o += 12) dynGlow[o + 1] = -1e6;
   gpu.queue.writeBuffer(instVB, nStatic * IS * 4, animData); gpu.queue.writeBuffer(glowVB, 0, dynGlow);
 };
-// the owl is a static instance whose heading follows owlYaw
-const owlAt = (() => { const t = names.indexOf('owl'); return TY[t * 6 + 2]; })(), owlQ = new Float32Array(4);
+// the owl's body is static; its head turns on the neck to follow owlYaw
+const owlAt = (() => { const t = names.indexOf('owlhead'); return TY[t * 6 + 2]; })(), owlQ = new Float32Array(4);
 const turnOwl = () => { owlQ[1] = sin(owlYaw / 2); owlQ[3] = cos(owlYaw / 2); gpu.queue.writeBuffer(instVB, (owlAt * IS + 4) * 4, owlQ); };
 // put animals where a viewpoint expects them
 const stage = (v) => {
   const setA = (k, n, x, z) => { let i = AN.findIndex((a) => a.k === k) + n; AD[i * AS] = x; AD[i * AS + 1] = z; AD[i * AS + 3] = 2; AD[i * AS + 4] = 30; AD[i * AS + 2] = atan2(F[CX] - x, F[CZ] - z); AN[i].home = [x, z]; };
   if (v === 2) { setA('fox', 0, -21.9, -26.6); setA('fox', 1, -23.6, -31); setA('hare', 0, -24.4, -26.6); setA('hare', 1, -26.4, -31.4); setA('rat', 0, -19.5, -26.7); setA('rat', 1, -20.6, -26.5); }
-  if (v === 3) { owlYaw = atan2(F[CX] - owlPos[0], F[CZ] - owlPos[2]); setA('rat', 2, PLACE.snag[0] - 1.4, PLACE.snag[1] + 1.6); setA('rat', 3, PLACE.snag[0] + 0.9, PLACE.snag[1] + 2.2); setA('fox', 2, PLACE.snag[0] + 3.5, PLACE.snag[1] - 4); }
+  if (v === 3) { owlYaw = clamp(atan2(F[CX] - owlPos[0], F[CZ] - owlPos[2]), -OWL.turn, OWL.turn); setA('rat', 2, PLACE.snag[0] - 1.4, PLACE.snag[1] + 1.6); setA('rat', 3, PLACE.snag[0] + 0.9, PLACE.snag[1] + 2.2); setA('fox', 2, PLACE.snag[0] + 3.5, PLACE.snag[1] - 4); }
   if (v === 5) for (let n = 0; n < 5; n++) { const i = AN.findIndex((a) => a.k === 'scorp') + n, x = 9.3 + [0.5, -0.2, 0.9, 0.25, 1.3][n], z = -18 - [0.3, 0.75, 0.9, 1.5, 0.1][n]; AD[i * AS] = x; AD[i * AS + 1] = z; AD[i * AS + 2] = n * 1.9; AD[i * AS + 4] = 9; AD[i * AS + 3] = 0; AN[i].home = [x, z]; }
 };
 
