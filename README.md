@@ -80,6 +80,7 @@ There's no camera, guided flight or benchmark in VR.
 - The Milky Way is painted once into a cube map. Bright stars are drawn one by one so they stay sharp and steady.
 - Arches, hoodoos, the truck and the animals are signed distance shapes, turned into meshes at load time.
 - The flashlight casts real shadows and lights the dust in its beam.
+- On an HDR display, bright stars, the flashlight and eyeshine go brighter than white, in Display P3. Shadows and midtones match the SDR picture. Add `?sdr` to the address to compare.
 - Everything is drawn with WebGPU directly, with no game engine or 3D library, and the sound is synthesized live with Web Audio.
 
 ## Make it your own

@@ -11,7 +11,6 @@ const hasTS = adapter.features.has('timestamp-query');
 const gpu = await adapter.requestDevice({ requiredFeatures: hasTS ? ['timestamp-query'] : [] });
 gpu.lost.then((i) => { document.body.className = 'menu err'; loadEl.textContent = 'The graphics device was lost (' + i.message + '). Reload the page.'; });
 const ctx = cv.getContext('webgpu'), FMT = navigator.gpu.getPreferredCanvasFormat(), HDR = 'rgba16float', DEPTH = 'depth32float';
-ctx.configure({ device: gpu, format: FMT, alphaMode: 'opaque' });
 const AA = 4, CUBE = 2048, SHN = 2048, PW = 2400, PH = 1600;
 const TU = GPUTextureUsage, BU = GPUBufferUsage, SS = GPUShaderStage;
 
@@ -249,7 +248,7 @@ const scenePipes = async (s) => {
   return { terr: p[0], back: p[1], both: p[2], sky: p[3], star: p[4], streak: p[5], glow: p[6], mote: p[7] };
 };
 const [PMS, PSS, shTerr, shMesh] = await Promise.all([scenePipes(AA), scenePipes(1), pipe(PL_SHT, shM, 'vsT', null, VB_TERR, 1), pipe(PL_SH, shM, 'vsM', null, VB_MESH, 1)]);
-const postPipe = fullPipe(SH_POST, [FMT]), glDown = fullPipe(SH_BLOOMD, [HDR]), glUp = fullPipe(SH_BLOOMU, [HDR], ADD);
+const postSdr = fullPipe(SH_POST, [FMT]), postHdr = fullPipe(SH_POST, [HDR]), glDown = fullPipe(SH_BLOOMD, [HDR]), glUp = fullPipe(SH_BLOOMU, [HDR], ADD);
 
 // ---- per-view uniforms ----
 const GN = 84, O_VP = 0, O_LVP = 16, O_SKY = 32, O_CAM = 48, O_RX = 52, O_RY = 56, O_RZ = 60, O_LP = 64, O_LD = 68, O_LU = 72, O_RES = 76, O_MISC = 80;
@@ -274,10 +273,48 @@ const CB = new Float32Array(9), LB = new Float32Array(9), PB = new Float32Array(
 let W = 0, H = 0, rw = 0, rh = 0, rscale = 1, menu = true, mode = 0, light = 0, lamp = 0, hud = false, flying = 0, bench = false, started = false;
 // VR: session running, recenter on the next pose, size of one eye's view
 let vrOn = false, vrC = 0, vrW = 0, vrH = 0;
-let msColor, msDepth, hdrTex, msColorV, msDepthV, hdrV, postBG, glTex;
+let msColor, msDepth, hdrTex, msColorV, msDepthV, hdrV, postBG, glTex, glV0, postPipe = postSdr;
 // glare chain: six levels from half resolution down, each with its pass, bind group and target-size uniform
 const GLN = 6, glDn = [], glUpP = [], glDnBG = [], glUpBG = [], glU = Array.from({ length: GLN }, () => ubuf(4));
 const EXPO = 0.6, FOVT = tan(31 * DEG), CAMT = 12 / 16;
+
+// ---- output: hdr on a high dynamic range display, sdr everywhere else ----
+// sdr white is 1; on hdr the shoulder rolls highlights off towards HDR_PEAK times that, an assumed headroom
+// since the web can't query the real one. ?sdr forces sdr
+const HDR_PEAK = 4, QS = new URLSearchParams(location.search), hdrQ = matchMedia('(dynamic-range: high)');
+let outPeak = 1, outLinear = false, outProbe = -1;
+const postBind = () => gpu.createBindGroup({ layout: postPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: postU } }, { binding: 1, resource: hdrV }, { binding: 2, resource: linS }, { binding: 3, resource: glV0 }] });
+// how the browser reads a float canvas: one cleared to 0.5 is read back through a 2d canvas.
+// about 128 means srgb-encoded values, about 188 linear ones. ?linear or ?encoded forces it
+try {
+  const c = document.createElement('canvas'); c.width = c.height = 4;
+  const x = c.getContext('webgpu'); x.configure({ device: gpu, format: HDR, alphaMode: 'opaque', colorSpace: 'display-p3', toneMapping: { mode: 'extended' } });
+  const enc = gpu.createCommandEncoder();
+  enc.beginRenderPass({ colorAttachments: [{ view: x.getCurrentTexture().createView(), clearValue: [0.5, 0.5, 0.5, 1], loadOp: 'clear', storeOp: 'store' }] }).end();
+  gpu.queue.submit([enc.finish()]);
+  const d = document.createElement('canvas'); d.width = d.height = 4;
+  const g2 = d.getContext('2d', { colorSpace: 'display-p3', willReadFrequently: true }); g2.drawImage(c, 0, 0);
+  outProbe = g2.getImageData(1, 1, 1, 1, { colorSpace: 'display-p3' }).data[1]; outLinear = outProbe > 158;
+} catch (e) { console.warn('canvas encoding probe failed, assuming srgb-encoded: ' + e.message); }
+if (QS.has('linear')) outLinear = true;
+if (QS.has('encoded')) outLinear = false;
+// the headset gets the canvas through an 8-bit webgl copy, so vr always gets sdr
+const configureOut = () => {
+  let hdr = hdrQ.matches && !vrOn && !QS.has('sdr');
+  if (hdr) {
+    ctx.configure({ device: gpu, format: HDR, alphaMode: 'opaque', colorSpace: 'display-p3', toneMapping: { mode: 'extended' } });
+    // without extended tone mapping the canvas would clip at sdr white, so that browser gets sdr
+    hdr = ctx.getConfiguration?.()?.toneMapping?.mode === 'extended';
+  }
+  if (!hdr) ctx.configure({ device: gpu, format: FMT, alphaMode: 'opaque', colorSpace: 'srgb', toneMapping: { mode: 'standard' } });
+  postPipe = hdr ? postHdr : postSdr; outPeak = hdr ? HDR_PEAK : 1;
+  // post uniforms: highlight peak, and the output as 0 sdr, 1 hdr srgb-encoded, 2 hdr linear
+  PF[9] = outPeak; PF[10] = hdr ? (outLinear ? 2 : 1) : 0;
+  if (hdrV) postBG = postBind();
+};
+configureOut();
+// the window can move between an hdr screen and an sdr monitor mid-session
+hdrQ.addEventListener('change', configureOut);
 
 const basis = (B, yaw, pit) => {
   const cp = cos(pit), fx = -sin(yaw) * cp, fy = sin(pit), fz = -cos(yaw) * cp;
@@ -308,7 +345,7 @@ const resize = () => {
       glUpBG[i] = gpu.createBindGroup({ layout: glUp.getBindGroupLayout(0), entries: [{ binding: 0, resource: gv[i] }, { binding: 1, resource: linS }, { binding: 2, resource: { buffer: glU[i - 1] } }] });
     }
   }
-  postBG = gpu.createBindGroup({ layout: postPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: postU } }, { binding: 1, resource: hdrV }, { binding: 2, resource: linS }, { binding: 3, resource: gv[0] }] });
+  glV0 = gv[0]; postBG = postBind();
   mainPass.colorAttachments[0].view = msColorV; mainPass.colorAttachments[0].resolveTarget = hdrV; mainPass.depthStencilAttachment.view = msDepthV;
 };
 let fixedSize = false, fixedW = 2560, fixedH = 1440;
@@ -335,7 +372,7 @@ const setView = (gb, B, w, h, tanY, jx, jy, skyT, ha, tw, span, asp = w / h) => 
   GF[O_LU] = LB[3]; GF[O_LU + 1] = LB[4]; GF[O_LU + 2] = LB[5]; GF[O_LU + 3] = tw;
   perspective(M0, tan(48 * DEG), 1, 0.06, 0, 0); viewFrom(M1, lx, ly, lz, LB, 0); mul4(M2, M0, M1); GF.set(M2, O_LVP);
   GF[O_RES] = w; GF[O_RES + 1] = h; GF[O_RES + 2] = max(h / 1080, 1); GF[O_RES + 3] = F[WHEEL];
-  GF[O_MISC] = F[GUST]; GF[O_MISC + 1] = F[WINDT]; GF[O_MISC + 2] = span; GF[O_MISC + 3] = 0;
+  GF[O_MISC] = F[GUST]; GF[O_MISC + 1] = F[WINDT]; GF[O_MISC + 2] = span; GF[O_MISC + 3] = gb === gMain && !mode ? outPeak : 1;
   // frustum planes from the view-projection matrix: left, right, bottom, top, and in front of the camera
   for (let i = 0; i < 4; i++) {
     const a = GF[O_VP + i * 4 + 3], x = GF[O_VP + i * 4], y = GF[O_VP + i * 4 + 1];

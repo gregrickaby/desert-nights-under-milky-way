@@ -21,7 +21,7 @@ gpu.addEventListener('uncapturederror', (e) => console.error('GPU: ' + e.error.m
       if (k === 2) { F[YAW] = F[LYAW] = atan2(170 + F[CX], 345 + F[CZ]); F[PIT] = 0.42; E[U_ON] = 1; E[U_T] = -3; await frames(6); }
       const u = cv.toDataURL('image/png'); eggsOn = false; E[A_ON] = E[S_ON] = E[U_ON] = 0; return u;
     },
-    info: () => ({ place: PLACE, truckY: groundH(...PLACE.truck), tris: TRIS, hasTS, gpu: adapter.info ? `${adapter.info.vendor} ${adapter.info.architecture} ${adapter.info.device} ${adapter.info.description}` : '' }),
+    info: () => ({ place: PLACE, truckY: groundH(...PLACE.truck), tris: TRIS, hasTS, out: PF[10], peak: outPeak, outLinear, outProbe, gpu: adapter.info ? `${adapter.info.vendor} ${adapter.info.architecture} ${adapter.info.device} ${adapter.info.description}` : '' }),
     // a fixed viewpoint
     async view(i, w = 2560, h = 1440) { begin(w, h); hold = -1; goView(i); await frames(8); return cv.toDataURL('image/png'); },
     // an arbitrary pose: position, look-at point, flashlight 0 off / 1 on / 2 ultraviolet / 3 red

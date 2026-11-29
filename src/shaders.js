@@ -215,7 +215,7 @@ struct G {
   ldir: vec4f,     // flashlight direction, 0 white, 1 ultraviolet, 2 red
   lup: vec4f,      // flashlight up, twinkle amount
   res: vec4f,      // target width, height, star size, wheel angle
-  misc: vec4f,     // gust level, wind time, sub-frame span of the sky in seconds, unused
+  misc: vec4f,     // gust level, wind time, sub-frame span of the sky in seconds, highlight peak (1 is sdr white)
 };
 @group(0) @binding(0) var<uniform> g: G;
 fn qrot(q: vec4f, v: vec3f) -> vec3f { return v + 2.*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
@@ -597,7 +597,8 @@ struct SV { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   // twinkle: stronger near the horizon
   let tw = 1. + g.lup.w*min(am*.06, .55)*(sin(g.cam.w*(7. + b.w*9.) + b.w*40.) + .6*sin(g.cam.w*(13.7 + b.w*5.) + b.w*91.))*.6;
   let I = a.w*max(tw, .2);
-  let Ib = I*1.6; let peak = min(Ib, 3.2);
+  // past the highlight peak a bright star grows a little instead of getting brighter
+  let Ib = I*1.6; let peak = min(Ib, 3.2*g.misc.w);
   let r = g.res.z*1.5*pow(Ib/peak, .25);
   var o: SV; o.uv = q; o.col = b.rgb*ext*peak;
   o.pos = vec4f(c.xy/c.w + q*r*2./g.res.xy, 0., 1.);
@@ -701,13 +702,16 @@ ${FULLTRI}
 // ---- to the screen: what the eye sees, or the camera's live view ----
 const SH_POST = /*wgsl*/`
 ${FULLTRI}
-struct U { a: vec4f, wb: vec4f, o: vec4f };  // exposure, 0 eye / 1 viewfinder, frame, grain; white balance gains, 1 / render scale; x offset of this view on the canvas
+struct U { a: vec4f, wb: vec4f, o: vec4f };  // exposure, 0 eye / 1 viewfinder, frame, grain; white balance gains, 1 / render scale; x offset of this view on the canvas, highlight peak, output (0 sdr, 1 hdr encoded, 2 hdr linear)
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var hdrT: texture_2d<f32>;
 @group(0) @binding(2) var ls: sampler;
 @group(0) @binding(3) var glareT: texture_2d<f32>;
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx)*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
+fn srgbDecode(e: vec3f) -> vec3f { return select(pow((e + .055)/1.055, vec3f(2.4)), e/12.92, e <= vec3f(.04045)); }
 @fragment fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
+  // 1 is sdr white; on hdr the highlights may rise to P
+  let P = u.o.y;
   let uv = (fc.xy - vec2f(u.o.x, 0.))*u.wb.w/vec2f(textureDimensions(hdrT));
   var c = textureSampleLevel(hdrT, ls, uv, 0.).rgb*u.a.x;
   // the glare chain holds six blur levels summed
@@ -729,17 +733,28 @@ fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx)*.1031); q += dot(q, q.yzx 
     // the shoulder works partly on luminance so lit rock and fur keep their colour instead of going cream
     c = c*c/(c + .012);
     let Yl = dot(c, vec3f(.2126, .7152, .0722)) + 1e-6;
-    c = mix(c*(1. + c*.0069)/(1. + c), c*(1. + Yl*.0069)/(1. + Yl), .6);
+    let y1 = mix(c*(1. + c*.0069)/(1. + c), c*(1. + Yl*.0069)/(1. + Yl), .6);
+    // on hdr the same shoulder, stretched to the display peak, takes over in the highlights only,
+    // so shadows and midtones match sdr exactly; on sdr P is 1 and both are the same curve
+    let s = c/P; let Ys = Yl/P;
+    let yP = P*mix(s*(1. + s*.0069)/(1. + s), s*(1. + Ys*.0069)/(1. + Ys), .6);
+    c = mix(y1, yP, smoothstep(1.5, 8., Yl));
   } else {
     c = mix(c, gl, .02);
     c *= u.wb.rgb;
     c += (vec3f(hash(fc.xy + u.a.z), hash(fc.xy + u.a.z + 7.7), hash(fc.xy + u.a.z + 13.1)) - .5)*u.a.w*sqrt(c + .002);
-    c = max(c, vec3f(0.)); c = c/(1. + c*.35);
+    // the viewfinder previews the photo, which is saved as sdr, so it stays sdr on any display
+    c = max(c, vec3f(0.)); c = min(c/(1. + c*.35), vec3f(1.));
   }
-  c = pow(clamp(c, vec3f(0.), vec3f(1.)), vec3f(1./2.2));
+  c = clamp(c, vec3f(0.), vec3f(P));
   // triangular dither: dark gradients must not band
   let n = hash(fc.xy) + hash(fc.xy + 31.7) - 1.;
-  return vec4f(c + n/255., 1.);
+  if (u.o.z < .5) { return vec4f(pow(c, vec3f(1./2.2)) + n/255., 1.); }
+  // hdr: display p3, with the same encoding curve as sdr and finer dither for the 16-bit canvas
+  let e = pow(mat3x3f(vec3f(.8225, .0332, .0171), vec3f(.1774, .9669, .0724), vec3f(0., 0., .9108))*c, vec3f(1./2.2));
+  if (u.o.z < 1.5) { return vec4f(e + n/1023., 1.); }
+  // a canvas that wants linear light gets what the display would have decoded, dithered before decoding
+  return vec4f(srgbDecode(max(e + n/1023., vec3f(0.))), 1.);
 }`;
 
 // ---- long exposure: add one sub-frame to the running sum ----

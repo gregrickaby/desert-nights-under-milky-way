@@ -102,7 +102,7 @@ const xrFrame = (now, xf) => {
 };
 
 const vrEnd = () => {
-  xs = xlayer = null; vrOn = false; rscale = 1; F[AXF] = F[AXS] = F[AXU] = F[AXB] = 0; BT.fill(0);
+  xs = xlayer = null; vrOn = false; rscale = 1; F[AXF] = F[AXS] = F[AXU] = F[AXB] = 0; BT.fill(0); configureOut();
   openMenu(true); resize();
   requestAnimationFrame((t) => { F[LAST] = t; requestAnimationFrame(frame); });
 };
@@ -128,7 +128,7 @@ const vrStart = async () => {
   if (flying) stopFlight(); if (mode) setMode(0);
   if (!started) { started = true; $('go').textContent = 'Resume'; }
   startAudio(); openMenu(false);
-  vrOn = true; vrC = 1; texW = texH = 0; tune = 0; F[LAST] = performance.now();
+  vrOn = true; configureOut(); vrC = 1; texW = texH = 0; tune = 0; F[LAST] = performance.now();
   s.requestAnimationFrame(xrFrame);
 };
 // the VR button only shows when a headset can be used

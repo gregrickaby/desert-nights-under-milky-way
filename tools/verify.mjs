@@ -21,7 +21,8 @@ page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || m.ty
 page.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror] ' + e.message); });
 const t0 = Date.now();
 // PAGE picks another file next to the repo root
-const url = pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href;
+// renders are judged as sdr; a headed run on an hdr screen would otherwise capture a clipped hdr canvas. HDR=1 keeps hdr
+const url = pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href + (process.env.HDR ? '' : '?sdr');
 await page.goto(url);
 try { await page.waitForFunction(() => document.body.classList.contains('ready') || document.body.classList.contains('err'), { timeout: 120000 }); } catch { console.log('timeout waiting for load'); }
 const state = await page.evaluate(() => ({ cls: document.body.className, load: document.getElementById('load').textContent, info: window.dn?.info() }));
