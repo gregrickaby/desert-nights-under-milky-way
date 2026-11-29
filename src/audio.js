@@ -219,21 +219,29 @@ function mkSound(ac) {
     src(grit, rr(0.9, 1.1), BQ('bandpass', 2600, 0.7, f)); src(grit, rr(0.45, 0.55), BQ('lowpass', 700, 0.7, G(0.9, f))); src(crk, rr(0.9, 1.1), BQ('highpass', 3000, 0.7, r));
     return { p, f: f.gain, r: r.gain, k: k.gain, ko: ko.frequency };
   });
-  // the rattlesnake: as recorded, a dense buzz about 54 times a second. each shake is a swell of hiss with a cluster of
-  // sharp ticks as the segments knock together, loudest at 6.5-8.5 kHz
-  const rattle = nbuf(4, (d, n) => {
-    for (let s = 0; s < n - 2000;) {
-      const L = round(sr / (54 * (1 + 0.025 * sin(TAU * s / n * 3)) * rr(0.97, 1.03))), A = rr(0.6, 1);
-      for (let i = 0; i < L; i++) { const x = i / L; d[s + i] += (rnd() * 2 - 1) * A * 0.35 * min(x / 0.08, 1) * (1 - 0.7 * x); }
-      for (let k = 0, m = 3 + floor(rnd() * 5); k < m; k++) {
-        const o = s + round((k ? rr(0.05, 0.7) : rr(0, 0.04)) * L), b = A * (k ? rr(0.25, 0.7) : 1), T = rr(0.0002, 0.0006) * sr;
-        for (let i = 0; i < 6 * T; i++) d[o + i] += (rnd() * 2 - 1) * b * exp(-i / T);
+  // the rattlesnake: each shake knocks the loose keratin segments together twice, once on each stroke, a cluster of
+  // sharp ticks rung through the segments' small hollow shells over a swell of hiss, loudest at 6-9 kHz. it shakes in
+  // two modes: a slower buzz, and a sudden faster one when a threat comes close. shake times are rescaled to fit the
+  // loop, and the tails wrap, so neither loop has a seam
+  const rattleBuf = (hz, secs) => nbuf(secs, (d, n) => {
+    const ts = []; let t = 0;
+    while (t < n) { ts.push(t); t += sr / (hz * (1 + 0.03 * sin(TAU * t / n * 5)) * rr(0.97, 1.03)); }
+    const sc = n / t, x = new Float32Array(n), h = new Float32Array(n);
+    for (let j = 0; j < ts.length; j++) {
+      const s = ts[j] * sc, P = ((j + 1 < ts.length ? ts[j + 1] : t) - ts[j]) * sc, A = rr(0.6, 1);
+      for (let st = 0; st < 2; st++) {
+        const o = s + (st ? P * rr(0.46, 0.54) : 0), b = A * (st ? rr(0.5, 0.8) : 1), L = P * 0.5;
+        for (let i = 0; i < L; i++) { const u = i / L; h[floor(o + i) % n] += (rnd() * 2 - 1) * b * min(u / 0.1, 1) * (1 - 0.8 * u); }
+        for (let k = 0, m = 2 + floor(rnd() * 4); k < m; k++) imp(x, n, o + (k ? rr(0.03, 0.4) : rr(0, 0.02)) * L, b * (k ? rr(0.2, 0.6) : 1) * (rnd() < 0.5 ? 1 : -1));
       }
-      s += L;
     }
+    ring(d, x, n, [[4800, 6, 0.6], [6900, 7, 1], [8600, 8, 0.9], [11200, 9, 0.5], [14500, 10, 0.25]], 0.8);
+    let m = 1e-9; for (let i = 0; i < n; i++) m = max(m, abs(h[i]));
+    for (let i = 0; i < n; i++) d[i] += h[i] * 0.3 / m;
   });
   const ratP = pan([0, -500, 0], 3, 1, bus), ratG = G(0, ratP), ratI = G(0.75, ratG);
-  const ratS = src(rattle, 1, BQ('highpass', 2600, 0.7, N(BiquadFilterNode, { type: 'peaking', frequency: 7500, Q: 1.1, gain: 7 }, BQ('lowpass', 12000, 0.7, ratI))));
+  const ratIn = BQ('highpass', 2600, 0.7, N(BiquadFilterNode, { type: 'peaking', frequency: 7500, Q: 1.1, gain: 3 }, BQ('lowpass', 13000, 0.7, ratI)));
+  const ratLo = G(1, ratIn), ratHi = G(0, ratIn), ratS = [src(rattleBuf(42, 9), 1, ratLo), src(rattleBuf(72, 7), 1, ratHi)];
   src(wob, 0.7, G(0.25, ratI.gain));
   // switch clicks and the camera shutter: short transients through small resonances, a motor whir, a faint room
   const cO = G(1, out, wetIn), cN = G(0, cO), cB = G(0, cO), cP = G(0, cO), cW = G(0, cO), cWA = G(0.5, cW), cPo = osc('sine', 4300, cP);
@@ -372,7 +380,7 @@ function mkSound(ac) {
     if (rnd() < 0.8) { hit(mK.gain, t, 0.7 * k, 0.02); mX.gain.setValueAtTime(k, t + 0.002); mX.gain.setTargetAtTime(1e-7, t + 0.002, 1e-4); }
     w.cancelScheduledValues(u); w.setValueAtTime(0, u); w.linearRampToValueAtTime(0.6 * k, u + 0.12); w.linearRampToValueAtTime(0.45 * k, e - 0.1); w.linearRampToValueAtTime(0, e);
   };
-  let tOwl = 5, tCoy = 13, tPw = 22, millHalf = -1, millT = -9, tRat = 0, ratOn = 0, ratU = 0, canyon = 0, veg = 0, last = -1;
+  let tOwl = 5, tCoy = 13, tPw = 22, millHalf = -1, millT = -9, tRat = 0, ratOn = 0, ratU = 0, ratR = 1, ratFast = 0, ratK = -1, canyon = 0, veg = 0, last = -1;
   out.gain.setTargetAtTime(muted ? 0 : VOL, 0, 0.8);
 
   return {
@@ -575,11 +583,15 @@ function mkSound(ac) {
       if (millHalf >= 0 && halves !== millHalf && t - millT > 0.8) { creak(t, 0.3 + 0.7 * gust, halves & 1, PI / wheelRate(gust)); millT = t; }
       millHalf = halves;
       // a rattlesnake warns when you pass low over its rock
-      let near = -1; for (let k = 0; k < SPOTS.rattle.length; k++) { const p = SPOTS.rattle[k]; if (hypot(p[0] - cx, p[1] - cy, p[2] - cz) < 9) near = k; }
-      // it starts with a few hesitant bursts, settles into a steady buzz that slowly grows, and ends in sputters
+      // while it buzzes, only the sounding snake counts
+      let near = -1, nd = 9; for (let k = 0; k < SPOTS.rattle.length; k++) { const p = SPOTS.rattle[k], q = hypot(p[0] - cx, p[1] - cy, p[2] - cz); if (q < nd && (!ratOn || k === ratK)) { nd = q; near = k; } }
+      // it starts with a few hesitant bursts, settles into a steady buzz that slowly grows, keeps on while you stay near,
+      // and ends in sputters when you leave
       const rg = ratG.gain;
       if (near >= 0 && !ratOn && now > tRat) {
-        ratOn = 1; tRat = now + 6; const p = SPOTS.rattle[near]; place(ratP, p[0], p[1], p[2], t); ratS.playbackRate.setValueAtTime(rr(0.95, 1.05), t);
+        ratOn = 1; tRat = now + 40; ratFast = 0; ratK = near; ratR = rr(0.93, 1.07); const p = SPOTS.rattle[near]; place(ratP, p[0], p[1], p[2], t);
+        ratS[0].playbackRate.cancelScheduledValues(t); ratS[0].playbackRate.setValueAtTime(ratR * 0.95, t); ratS[1].playbackRate.setValueAtTime(ratR * rr(0.95, 1.05), t);
+        ratLo.gain.cancelScheduledValues(t); ratLo.gain.setValueAtTime(1, t); ratHi.gain.cancelScheduledValues(t); ratHi.gain.setValueAtTime(0, t);
         rg.cancelScheduledValues(t); rg.setValueAtTime(0, t); let u = t;
         for (let k = 0, m = 2 + floor(rnd() * 3); k < m; k++) { const d = rr(0.04, 0.12), a = 0.3 * rr(0.25, 0.7); rg.linearRampToValueAtTime(a, u + 0.006); rg.setValueAtTime(a, u + d); rg.linearRampToValueAtTime(0, u + d + 0.008); u += d + rr(0.07, 0.2); rg.setValueAtTime(0, u); }
         ratU = u; rg.linearRampToValueAtTime(0.24, u + 0.03); rg.linearRampToValueAtTime(0.36, u + 3);
@@ -587,6 +599,11 @@ function mkSound(ac) {
         ratOn = 0; tRat = now + 20; let u = max(t, ratU + 0.04); const a0 = 0.24 + 0.12 * clamp((u - ratU - 0.03) / 2.97, 0, 1);
         rg.cancelScheduledValues(u); rg.setValueAtTime(a0, u); u += rr(0.2, 0.6);
         for (let k = 0, m = 4 + floor(rnd() * 4); k < m; k++) { const d = rr(0.04, 0.1), a = a0 * (1 - 0.7 * k / m) * rr(0.6, 1); rg.linearRampToValueAtTime(a, u); rg.setValueAtTime(a, u + d); rg.linearRampToValueAtTime(0, u + d + 0.008); u += d + rr(0.06, 0.12) * (1 + k * 0.3); rg.setValueAtTime(0, u - 0.006); }
+      }
+      // the buzz quickens as you come closer, and inside 4 m it jumps to the fast mode within a few cycles and stays there
+      if (ratOn) {
+        ratS[0].playbackRate.setTargetAtTime(ratR * (0.95 + 0.1 * clamp((9 - nd) / 5, 0, 1)), t, 0.3);
+        if (!ratFast && nd < 4) { ratFast = 1; ratLo.gain.setTargetAtTime(0, t, 0.012); ratHi.gain.setTargetAtTime(1.15, t, 0.012); }
       }
     },
   };

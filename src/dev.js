@@ -62,8 +62,8 @@ gpu.addEventListener('uncapturederror', (e) => console.error('GPU: ' + e.error.m
         if (fx) {
           const at = (s) => abs(t - s) < 0.05, x = F[CX], y = F[CY], z = F[CZ];
           F[GUST] = 0.3;
-          // 9-15 s beside a rattlesnake's rock, 17-26 s by the windmill in a strong wind
-          if (t > 9 && t < 15) { const p = SPOTS.rattle[0]; F[CX] = p[0] + 3; F[CY] = p[1] + 1.2; F[CZ] = p[2]; }
+          // 9-15 s walking up to a rattlesnake's rock from 8.5 m to 2.5 m, 17-26 s by the windmill in a strong wind
+          if (t > 9 && t < 15) { const p = SPOTS.rattle[0]; F[CX] = p[0] + 8.5 - (t - 9); F[CY] = p[1] + 1.2; F[CZ] = p[2]; }
           if (t > 17 && t < 26) { F[CX] = PLACE.mill[0] + 14; F[CZ] = PLACE.mill[1]; F[CY] = groundH(F[CX], F[CZ]) + 1.7; F[GUST] = 0.8; }
           if (at(1)) snd.click(t + 0.1, 1); if (at(2.5)) snd.click(t + 0.1, 2);
           if (at(4)) snd.scurry(x + 3, y - 1.5, z - 4, true, t + 0.1); if (at(6.5)) snd.scurry(x - 1, y - 1.5, z - 3, false, t + 0.1);
