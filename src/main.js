@@ -154,6 +154,9 @@ const CN = 16, CS = 64, NCELL = CN * CN;
 const BACK = /^(arch|window|hoodoo|balanced|boulder|pebble|panel|truck|fox|hare|rat|owl|scorp|snag)/, NOSHADOW = /^(grass|pebble)/;
 const names = Object.keys(INST), EGGS = ['alien', 'shade', 'ufo'], NT = names.length + 8;
 const TY = new Float32Array(NT * 6), TC = new Int32Array(NT * (NCELL + 1));
+// a type with a <name>far mesh draws it in cells whose nearest edge is past NEAR_D m, so whole 64 m cells switch
+// together and full detail reaches about NEAR_D + 90 m inside the camera's cell: first index and index count, or -1
+const TF = new Int32Array(NT * 2).fill(-1), NEAR_D = 24;
 // dynamic animals take fixed slots after the static instances
 const AN = [], ANK = Object.keys(KIND); let nStatic = 0, nAnimal = 0;
 for (const n of names) nStatic += INST[n].length / IS;
@@ -165,6 +168,7 @@ const instData = new Float32Array((nStatic + nAnimal) * IS), animData = instData
     const a = INST[n], c = a.length / IS, cell = new Int32Array(c), ord = new Int32Array(c), m = MESH[n];
     for (let i = 0; i < c; i++) { cell[i] = clamp(floor((a[i * IS] - W0) / CS), 0, CN - 1) + CN * clamp(floor((a[i * IS + 2] - W0) / CS), 0, CN - 1); ord[i] = i; }
     ord.sort((x, y) => cell[x] - cell[y]);
+    if (MESH[n + 'far']) { TF[t * 2] = MESH[n + 'far'].first; TF[t * 2 + 1] = MESH[n + 'far'].count; }
     TY.set([m.first, m.count, at, c, BACK.test(n) ? 1 : 0, NOSHADOW.test(n) ? 0 : /^(sage|creosote|yucca)/.test(n) ? 45 : 110], t * 6);
     for (let i = 0, k = 0; k <= NCELL; k++) { while (i < c && cell[ord[i]] < k) i++; TC[t * (NCELL + 1) + k] = at + i; }
     for (let i = 0; i < c; i++) instData.set(a.slice(ord[i] * IS, ord[i] * IS + IS), (at + i) * IS);
@@ -484,8 +488,10 @@ const MAXD = 4096, DL = new Int32Array(MAXD * 4), DS = new Int32Array(MAXD * 4),
 let nBack = 0, nBoth = 0, nSB = 0, nSN = 0;
 // push runs of visible cells of type t; `test` picks the cells
 const cellVis = new Uint8Array(NCELL), cellSh = new Uint8Array(NCELL);
-const runs = (A, n, t, vis) => {
-  const o = t * (NCELL + 1), fi_ = TY[t * 6], ic = TY[t * 6 + 1];
+// the same split into cells near enough for full detail and the rest
+const visN = new Uint8Array(NCELL), visF = new Uint8Array(NCELL), shN = new Uint8Array(NCELL), shF = new Uint8Array(NCELL);
+const runs = (A, n, t, vis, far = 0) => {
+  const o = t * (NCELL + 1), fi_ = far ? TF[t * 2] : TY[t * 6], ic = far ? TF[t * 2 + 1] : TY[t * 6 + 1];
   let start = -1, end = -1;
   for (let c = 0; c <= NCELL; c++) {
     const a = TC[o + c], b = c < NCELL ? TC[o + c + 1] : a;
@@ -610,6 +616,8 @@ const buildLists = (shadows, keep) => {
     const x0 = W0 + (c % CN) * CS, z0 = W0 + (c >> 4) * CS, dx = max(x0 - cx, 0, cx - x0 - CS), dz = max(z0 - cz, 0, cz - z0 - CS), d = hypot(dx, dz);
     cellVis[c] = boxIn(x0 - 30, cellLo[c] - 4, z0 - 30, x0 + CS + 30, cellHi[c] + 50, z0 + CS + 30) ? 1 : 0;
     cellSh[c] = d < 100 ? 1 : 0;
+    const near = d < NEAR_D ? 1 : 0;
+    visN[c] = cellVis[c] & near; visF[c] = cellVis[c] & (1 - near); shN[c] = cellSh[c] & near; shF[c] = cellSh[c] & (1 - near);
     // terrain level of detail by distance
     CL[c] = cellVis[c] ? (d < 110 ? 0 : d < 300 ? 1 : d < 650 ? 2 : 3) : -1;
   }
@@ -624,8 +632,10 @@ const buildLists = (shadows, keep) => {
   }
   nBoth = nBack; nSN = nSB;
   for (let t = 0; t < names.length; t++) {
-    if (!TY[t * 6 + 4]) nBoth = runs(DL, nBoth, t, cellVis);
-    if (shadows && TY[t * 6 + 5] > 0 && !TY[t * 6 + 4]) nSN = runs(DS, nSN, t, cellSh);
+    if (TY[t * 6 + 4]) continue;
+    const lod = TF[t * 2] >= 0;
+    nBoth = lod ? runs(DL, runs(DL, nBoth, t, visN), t, visF, 1) : runs(DL, nBoth, t, cellVis);
+    if (shadows && TY[t * 6 + 5] > 0) nSN = lod ? runs(DS, runs(DS, nSN, t, shN), t, shF, 1) : runs(DS, nSN, t, cellSh);
   }
   // animals: one run per kind, always drawn
   for (let j = 0; j < ANK.length + EGGS.length; j++) {

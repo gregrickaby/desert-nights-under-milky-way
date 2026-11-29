@@ -478,18 +478,77 @@ function buildPlants() {
   // the draws the old joshua meshes took, so everything grown after them stays where it was
   for (let i = 9173; i--;) rnd();
   buildJoshua();
-  for (let v = 0; v < 2; v++) {
+  // sagebrush and creosote grow from their own seed; the draws after them keep the rest of the world where it was.
+  // each is grown twice from the same draws: near, and a far copy with three-sided stems and a third of the leaves
+  // grown 1.6 times larger, so it keeps its outline and cover
+  const keep = seed;
+  for (let far = 0; far < 2; far++) {
+    seed = 7349;
+    const LS = far ? 1.6 : 1, SD = far ? 3 : 0, skip = (i) => far && i % 3;
+    // sagebrush: a short gnarled trunk splits low into twisting grey stems that fork twice; tufts of small wedge leaves
+    // crowd the twig ends into a rounded silver crown. wood carries an ao under .5, which the shading reads as bark
+    const sageSway = (p) => 0.18 * min(1, max(p[1], 0) / 0.8) ** 1.5;
+    const sageStem = (p, d, len, r, depth) => {
+      let q = p, dd = d;
+      for (let k = 0; k < 3; k++) {
+        dd = norm3([dd[0] + rr(-0.35, 0.35), dd[1] + 0.04, dd[2] + rr(-0.35, 0.35)]);
+        const e = jtAdd(q, dd, len / 3);
+        tube(q, e, r * (1 - 0.12 * k), r * (0.88 - 0.12 * k), SD || (depth ? 3 : 5), M_SAGE, sageSway(q), sageSway(e), 1, 0.3, 0.3);
+        // leaves start along the upper stems, not only at the tips
+        if (depth && k) for (let i = 0; i < 6; i++) {
+          const l = jtTilt(dd, rr(30, 90) * DEG, rnd() * TAU), len = rr(0.035, 0.055) * LS, wid = rr(0.012, 0.018) * LS;
+          if (!skip(i)) blade(e, l, len, wid, 0.2, 1, M_SAGE, sageSway(e), sageSway(e), 1, 1.8);
+        }
+        q = e;
+      }
+      if (depth < 2) {
+        for (let c = 0, k = 2 + (rnd() < 0.4); c < k; c++) sageStem(q, jtTilt(dd, rr(20, 45) * DEG, rnd() * TAU), len * rr(0.55, 0.75), r * 0.62, depth + 1);
+        return;
+      }
+      // wedge leaves, narrow at the stem and broad at the three-toothed tip
+      for (let i = 0; i < 18; i++) {
+        const o = jtAdd(q, dd, -rr(0, 0.12)), l = jtTilt(dd, rr(10, 90) * DEG, rnd() * TAU), len = rr(0.04, 0.065) * LS, wid = rr(0.014, 0.02) * LS;
+        if (!skip(i)) blade(o, l, len, wid, 0.2, 1, M_SAGE, sageSway(o), sageSway(o), 1, 1.8);
+      }
+    };
+    for (let v = 0; v < 2; v++) {
+      beginMesh();
+      for (let i = 0, n = 5 + v + (rnd() < 0.5); i < n; i++) sageStem([rr(-0.03, 0.03), -0.03, rr(-0.03, 0.03)], jtTilt([0, 1, 0], rr(25, 60) * DEG, (i + rr(-0.3, 0.3)) * TAU / n), rr(0.24, 0.36), rr(0.018, 0.026), 0);
+      endMesh('sage' + v + (far ? 'far' : ''));
+    }
+    // creosote: slender grey stems rise from the crown in an open vase, kinked at darker nodes; short twigs off their
+    // upper half and the stems themselves carry tight clumps of small paired olive leaves
+    const creoSway = (p) => 0.3 * min(1, max(p[1], 0) / 1.6) ** 1.5;
+    const creoClump = (p, d) => {
+      for (let i = 0; i < 9; i++) {
+        const o = jtAdd(p, d, rr(-0.06, 0.06)), l = jtTilt(d, rr(40, 90) * DEG, rnd() * TAU), len = rr(0.03, 0.045) * LS, wid = rr(0.016, 0.024) * LS;
+        if (!skip(i)) blade(o, l, len, wid, 0.1, 1, M_CREO, creoSway(o), creoSway(o), 1, 0.5);
+      }
+    };
     beginMesh();
-    for (let i = 0; i < 44; i++) { const d = rdir(0.25, 1.2); blade([d[0] * 0.08, 0, d[2] * 0.08], d, rr(0.3, 0.6), 0.055, 0.45, 2, M_SAGE, 0, 0.16, 1, 0.5); }
-    endMesh('sage' + v);
+    for (let i = 0; i < 13; i++) {
+      let q = [rr(-0.06, 0.06), -0.02, rr(-0.06, 0.06)], d = rdir(0.62, 0.7);
+      const L = rr(0.9, 1.8), ns = 5;
+      for (let k = 0; k < ns; k++) {
+        // a node kinks the stem a little; the stem leans out less as it climbs
+        d = norm3([d[0] + rr(-0.15, 0.15), d[1] + 0.05, d[2] + rr(-0.15, 0.15)]);
+        const e = jtAdd(q, d, L / ns);
+        tube(q, e, 0.013 * (1 - 0.15 * k), 0.013 * (0.85 - 0.15 * k), SD || 4, M_CREO, creoSway(q), creoSway(e), 1, 0.3, 0.3);
+        if (k >= 2) {
+          creoClump(e, d);
+          for (let t = 0; t < 2; t++) {
+            const td = jtTilt(d, rr(30, 60) * DEG, rnd() * TAU), te = jtAdd(e, td, rr(0.1, 0.22));
+            tube(e, te, 0.004, 0.002, 3, M_CREO, creoSway(e), creoSway(te), 1, 0.3, 0.3);
+            creoClump(te, td);
+          }
+        }
+        q = e;
+      }
+    }
+    endMesh('creosote' + (far ? 'far' : ''));
   }
-  beginMesh();
-  for (let i = 0; i < 12; i++) {
-    const d = rdir(0.55, 0.9), L = rr(1, 1.9);
-    tube([d[0] * 0.05, 0, d[2] * 0.05], [d[0] * L, d[1] * L, d[2] * L], 0.014, 0.006, 4, M_CREO, 0, 0.3, 1, 0.3, 0.3);
-    for (let j = 0; j < 9; j++) { const t = rr(0.45, 1) * L; blade([d[0] * t, d[1] * t, d[2] * t], rdir(-0.5), 0.11, 0.07, 0.2, 1, M_CREO, 0.3 * t / L, 0.34 * t / L, 1, 0.4); }
-  }
-  endMesh('creosote');
+  seed = keep;
+  for (let i = 832; i--;) rnd();
   for (let v = 0; v < 2; v++) {
     beginMesh();
     for (let i = 0; i < 46; i++) blade([0, 0.05, 0], rdir(0.05, 1.3), rr(0.4, 0.62), 0.05, 0.12, 2, M_SPIKE, 0, 0.03, 1);

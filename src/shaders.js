@@ -754,12 +754,15 @@ fn bark(uv: vec2f, n: i32, fade: f32, fine: f32) -> Bark {
       s.alb = mix(s.alb, mix(vec3f(.11, .07, .045)*(.6 + .8*nL.r), vec3f(.40, .27, .18)*(.8 + .4*nL.g), peck), face*(.75 + .25*inside));
     }
   } else if (m == 2 || m == 3 || m == 4 || m == 6) {
-    // leaves and blades: always face the viewer
+    // leaves and blades: always face the viewer. sage and creosote stems carry an ao under .5 and keep their round normal
+    let stem = (m == 3 || m == 4) && i.a.z < .5;
     if (dot(N, V) < 0.) { N = -N; }
-    s.n = normalize(N + V*.35);
+    if (!stem) { s.n = normalize(N + V*.35); }
     if (m == 2) { s.alb = mix(vec3f(.10, .15, .06), vec3f(.26, .30, .13), i.a.z); s.spec = .12; s.rough = .45; }
-    else if (m == 3) { s.alb = vec3f(.30, .35, .29)*(.6 + .6*i.a.z); }
-    else if (m == 4) { s.alb = mix(vec3f(.11, .08, .06), vec3f(.13, .19, .07), smoothstep(.5, .8, i.a.z)); s.spec = .2; s.rough = .4; }
+    // sagebrush: shreddy grey wood, felted silver-green leaves
+    else if (m == 3) { s.alb = select(vec3f(.15, .165, .14)*(.7 + .45*i.a.z), vec3f(.07, .066, .06), stem); s.rough = .9; }
+    // creosote: smooth grey stems, small resin-glossed olive leaves
+    else if (m == 4) { s.alb = select(vec3f(.055, .075, .032)*(.8 + .4*i.a.z), vec3f(.085, .08, .072), stem); s.spec = select(.12, .04, stem); s.rough = select(.4, .6, stem); }
     else {
       let tn = fract(i.a.w);
       if (tn < .02) { s.alb = vec3f(.58, .47, .26)*(.5 + .6*i.a.z); }
