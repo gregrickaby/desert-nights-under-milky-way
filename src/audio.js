@@ -211,13 +211,16 @@ function mkSound(ac) {
   const mW = G(0, pan([PLACE.tank[0], groundH(...PLACE.tank) + 0.3, PLACE.tank[1]], 6, 1, bus)); src(pour, 1, BQ('lowpass', 1400, 0.7, BQ('highpass', 90, 0.7, mW)));
   const wS = G(0, mP), wAM = G(0.5, wS), blade = osc('sine', 1, G(0.5, wAM.gain));
   src(white, 1, BQ('bandpass', 1100, 0.7, wAM)); src(wob, 0.3, G(0.3, blade.frequency));
-  // scurrying: crunching grit underfoot (a crisp layer and a duller one), brush rustle and a pebble ticking now and then
+  // scurrying: crunching grit underfoot (a crisp layer and a duller one), the thump of each foot, brush rustle, and now and
+  // then a kicked pebble: a sharp strike into three stone resonances, tuned per pebble
   const grit = nbuf(3, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.08 ? (rnd() * 2 - 1) * rr(0.3, 1) : 0; });
   const crk = nbuf(4, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() < 0.006 ? (rnd() * 2 - 1) * (rnd() < 0.1 ? 1 : 0.3) : 0; });
   const scur = [0, 1].map(() => {
-    const p = pan([0, -500, 0], 2.5, 1, bus), f = G(0, p), r = G(0, p), k = G(0, p), ko = osc('sine', 3000, k);
+    const p = pan([0, -500, 0], 2.5, 1, bus), f = G(0, p), r = G(0, p), th = G(0, p), thF = BQ('lowpass', 200, 0.9, th), k = G(1e-7);
     src(grit, rr(0.9, 1.1), BQ('bandpass', 2600, 0.7, f)); src(grit, rr(0.45, 0.55), BQ('lowpass', 700, 0.7, G(0.9, f))); src(crk, rr(0.9, 1.1), BQ('highpass', 3000, 0.7, r));
-    return { p, f: f.gain, r: r.gain, k: k.gain, ko: ko.frequency };
+    src(brown, rr(0.9, 1.1), thF); N(ConstantSourceNode, { offset: 1 }, k);
+    const ks = [1, 0.5, 0.3].map((g) => { const b = BQ('bandpass', 3000, 140, G(6 * g, p)); k.connect(b); return b; });
+    return { p, f: f.gain, r: r.gain, th: th.gain, thF: thF.frequency, k: k.gain, ks, kq: -1 };
   });
   // the rattlesnake: each shake knocks the loose keratin segments together twice, once on each stroke, a cluster of
   // sharp ticks rung through the segments' small hollow shells over a swell of hiss, loudest at 6-9 kHz. it shakes in
@@ -385,19 +388,31 @@ function mkSound(ac) {
 
   return {
     out,
-    // a critter bolts: galloping pairs of footfalls that fade as it runs off a few metres, brush rustling around the bigger ones
+    // a critter bolts and runs off a few metres, speeding up as it goes: a big one gallops, four feet a stride with the
+    // hind pair and the fore pair close together, and a small one hops, two feet a stride; brush rustles around the big ones
     scurry(x, y, z, big, t) {
-      const v = scur[iScur ^= 1], a = rnd() * TAU, run = big ? 3 : 1.8, n = big ? 7 : 5, A = big ? 0.5 : 0.32, pn = v.p.p;
-      place(v.p, x, y + 0.1, z, t); v.f.cancelScheduledValues(t); v.k.cancelScheduledValues(t); v.r.cancelScheduledValues(t);
+      const v = scur[iScur ^= 1], a = rnd() * TAU, run = big ? 3 : 1.8, n = big ? 5 : 6, A = big ? 0.5 : 0.32, T = big ? 0.6 : 0.15, pn = v.p.p;
+      const feet = big ? 4 : 2, stride = big ? rr(0.17, 0.22) : rr(0.09, 0.12), tau = big ? 0.03 : 0.015;
+      place(v.p, x, y + 0.1, z, t); v.f.cancelScheduledValues(t); v.th.cancelScheduledValues(t); v.k.cancelScheduledValues(t); v.r.cancelScheduledValues(t);
+      v.k.setValueAtTime(1e-7, t);
+      for (let j = 0; j < 3; j++) { v.ks[j].frequency.cancelScheduledValues(t); v.ks[j].Q.cancelScheduledValues(t); } v.thF.setValueAtTime(big ? 170 : 380, t);
       let tt = t;
       for (let i = 0; i < n; i++) {
-        const fade = 1 - i / n * 0.6;
-        for (let k = 0; k < 2; k++) {
-          hit(v.f, tt, A * fade * rr(0.6, 1), rr(0.006, 0.012));
-          if (rnd() < 0.25) { v.ko.setValueAtTime(rr(2800, 5200), tt + 0.004); hit(v.k, tt + 0.004, 0.06 * fade, 0.012); }
-          tt += rr(0.018, 0.03);
+        const fade = 1 - i / n * 0.6; let u = tt;
+        for (let k = 0; k < feet; k++) {
+          const w = fade * rr(0.6, 1) * (k < 2 ? 1 : 0.75);
+          hit(v.f, u, A * w, rr(0.006, 0.012));
+          // the thump rises from wherever the last one left off, so a quick foot never snaps it to zero
+          v.th.setTargetAtTime(T * w, u, 0.002); v.th.setTargetAtTime(0, u + 0.006, tau);
+          // a new pebble only once the last one's ring has died, so a retune never bends it
+          if (rnd() < 0.2 && u - v.kq > 0.05) {
+            const fp = rr(2500, 5500), q = u + 0.004;
+            for (let j = 0; j < 3; j++) { const fr = fp * (j ? (j > 1 ? 2.63 : 1.71) * rr(0.97, 1.03) : 1); v.ks[j].frequency.setValueAtTime(fr, q - 0.002); v.ks[j].Q.setValueAtTime(PI * fr * 0.012, q - 0.002); }
+            v.k.setValueAtTime(fade, q); v.k.setTargetAtTime(1e-7, q, 1e-4); v.kq = u;
+          }
+          u += k === 1 ? rr(0.04, 0.07) : rr(0.015, 0.03);
         }
-        tt += rr(0.05, 0.09);
+        tt += stride * (1 - 0.2 * i / n);
       }
       pn.positionX.linearRampToValueAtTime(x + sin(a) * run, tt); pn.positionZ.linearRampToValueAtTime(z + cos(a) * run, tt);
       if (big) { v.r.setValueAtTime(0, t); v.r.linearRampToValueAtTime(0.25, t + 0.05); v.r.setValueAtTime(0.25, tt - 0.1); v.r.linearRampToValueAtTime(0, tt + 0.15); }
