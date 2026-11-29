@@ -14,7 +14,8 @@ function mkSound(ac) {
   const G = (gain, ...to) => N(GainNode, { gain }, ...to);
   const BQ = (type, frequency, Q, ...to) => N(BiquadFilterNode, { type, frequency, Q }, ...to);
   const nbuf = (secs, f) => { const n = round(sr * secs), b = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: sr }); f(b.getChannelData(0), n); return b; };
-  const src = (buffer, playbackRate, ...to) => N(AudioBufferSourceNode, { buffer, loop: true, playbackRate }, ...to);
+  // a looping source that starts at a random point, so two copies of one buffer never play in step
+  const src = (buffer, playbackRate, ...to) => { const s = new AudioBufferSourceNode(ac, { buffer, loop: true, playbackRate }); for (const d of to) s.connect(d); s.start(0, rnd() * buffer.duration); return s; };
   // a singer's tempo drifts a little, like a cricket's with the temperature
   const drift = (s) => { src(wob, rr(0.04, 0.09), G(0.008 * s.playbackRate.value, s.playbackRate)); return s; };
   // every placed source feeds a lowpass first, which tick darkens with distance like air does
@@ -82,6 +83,19 @@ function mkSound(ac) {
     }
     ring(d, x, n, [[7600, 7, 1], [5200, 5, 0.5]], 0.045, true);
   });
+  // brush rustle: leaves and twigs knocking, a steady patter of ticks with a few loud ones, ringing at leaf sizes.
+  // each ear gets its own loop of a different length; the gusts come from live level changes
+  const rustle = (len) => nbuf(len, (d, n) => {
+    const x = new Float32Array(n);
+    for (let t = 0; t < n; t += -Math.log(1 - rnd()) * sr / 1400) imp(x, n, t, (rnd() * 2 - 1) * rnd() ** 3);
+    ring(d, x, n, [[2300, 2.5, 1], [4300, 3, 0.7], [950, 2, 0.35]], 0.3, true);
+  });
+  // blowing sand: a dense fine crackle of grains hopping and striking, nearly broadband
+  const salt = (len) => nbuf(len, (d, n) => {
+    const x = new Float32Array(n);
+    for (let t = 0; t < n; t += -Math.log(1 - rnd()) * sr / 5000) imp(x, n, t, (rnd() * 2 - 1) * rnd() ** 4);
+    ring(d, x, n, [[7000, 1.2, 1], [3600, 1, 0.4]], 0.3, true);
+  });
   // canyon impulse response: quick slap echoes off close walls, then a short tail
   const ir = nbuf(2.6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / sr; d[i] = (rnd() * 2 - 1) * exp(-t * 2.4) * (1 - exp(-t * 60)) * 0.5; } for (const [t, a] of [[0.031, 0.9], [0.067, 0.7], [0.11, 0.5], [0.19, 0.35]]) d[round(t * sr)] += a; });
 
@@ -98,12 +112,25 @@ function mkSound(ac) {
   }
   const echoIn = G(1, N(ConvolverNode, { buffer: echoIR, disableNormalization: true }, G(1, bus)));
 
-  // wind: a low bed, a mid whoosh and sand hiss, all rising with the gusts
-  const wLow = G(0.1, bus), wMid = G(0, bus), wHiss = G(0, bus), wMidF = BQ('bandpass', 420, 0.7, wMid);
-  src(brown, 1, BQ('lowpass', 190, 0.7, wLow)); src(brown, 0.71, wMidF); src(white, 1, BQ('highpass', 5200, 0.7, wHiss));
-  // wind through rock: narrow resonances that wander in pitch, placed at the arch and the slot mouth
-  const moan = [[PLACE.arch[0], 20, PLACE.arch[1], 310], [slotAt(0.02)[0], 12, slotAt(0.02)[1], 190]].map(([x, y, z, f]) => {
-    const g = G(0, pan([x, y, z], 14, 1, bus)), q = BQ('bandpass', f, 18, g); src(white, 0.8, q); osc('sine', 0.07 + f / 4000, G(f * 0.12, q.frequency)); return g;
+  // wind: a low bed, a mid whoosh, brush rustle and blowing sand. each layer is two unrelated noises, one per ear, each
+  // swelling and easing on its own, so the wind moves around the head; tick sets the levels from the gust
+  const wLay = (bufs, rate, k, sp, mk) => {
+    const g = G(0, bus), fs = [];
+    for (let i = 0; i < 2; i++) {
+      const s = i * 2 - 1, am = G(1, N(StereoPannerNode, { pan: s * 0.8 }, g)), f = mk(am);
+      src(wob, sp * rr(0.7, 1.3), G(k, am.gain)); src(bufs[i], rate * (1 + s * rr(0.04, 0.08)), f); fs.push(f.frequency);
+    }
+    return { g: g.gain, fs };
+  };
+  const wLow = wLay([brown, brown], 1, 0.35, 0.12, (to) => BQ('lowpass', 190, 0.7, to)), wMid = wLay([brown, brown], 0.71, 0.5, 0.22, (to) => BQ('bandpass', 420, 0.7, to));
+  const wRus = wLay([rustle(11), rustle(13)], 1, 0.75, 0.45, (to) => BQ('bandpass', 2600, 0.5, to)), wSalt = wLay([salt(7), salt(9)], 1, 0.6, 0.7, (to) => BQ('highpass', 3200, 0.7, to));
+  // wind over rock edges: a breathy whistle and its overtone, pitched by the wind speed, flickering as the vortices lock
+  // on and slip; at the arch and the slot mouth
+  const moan = [[PLACE.arch[0], 20, PLACE.arch[1], 310], [slotAt(0.02)[0], 12, slotAt(0.02)[1], 190]].map(([x, y, z, f0]) => {
+    const g = G(0, pan([x, y, z], 14, 1, bus)), am = G(1, g), f = N(ConstantSourceNode, { offset: f0 });
+    for (const [m, q, a] of [[1, 26, 1.3], [2.07, 32, 0.45]]) { const b = BQ('bandpass', 0, q, G(a, am)); f.connect(G(m, b.frequency)); src(white, rr(0.7, 0.9), b); }
+    src(wob, rr(0.08, 0.14), G(f0 * 0.05, f.offset)); src(wob, rr(1.6, 2.4), G(f0 * 0.012, f.offset)); src(wob, rr(1.2, 1.8), G(0.55, am.gain));
+    return { g: g.gain, f: f.offset, f0 };
   });
   // insect chorus bed: many unseen singers at their own rates, spread across the stereo field; and six placed singers
   const chorus = G(0, bus);
@@ -476,10 +503,15 @@ function mkSound(ac) {
       const gust = F[GUST], gh = groundH(cx, cz), inSlot = maskAt(cx, cz, 3) > 0.3 && cy < gh + 14 ? 1 : 0;
       canyon += (inSlot - canyon) * min(1, dt * 0.6); veg += (maskAt(cx, cz, 2) - veg) * min(1, dt * 0.7);
       const open = 1 - 0.7 * canyon, high = clamp((cy - gh) / 60, 0, 1);
-      wLow.gain.setTargetAtTime((0.07 + 0.3 * gust) * open + 0.1 * high, t, 0.4);
-      wMid.gain.setTargetAtTime((0.015 + 0.2 * gust * gust) * open + 0.05 * high, t, 0.4); wMidF.frequency.setTargetAtTime(330 + 500 * gust, t, 0.5);
-      wHiss.gain.setTargetAtTime(0.03 * gust * gust * gust * open * (1 - high), t, 0.3);
-      moan[0].gain.setTargetAtTime(0.5 * gust, t, 0.6); moan[1].gain.setTargetAtTime(0.25 + 0.7 * gust, t, 0.6);
+      // sand only starts to move above a threshold wind; the brush is below you, so it fades with height
+      const sand = clamp((gust - 0.45) / 0.55, 0, 1), low = open * (1 - high);
+      wLow.g.setTargetAtTime((0.07 + 0.3 * gust) * open + 0.1 * high, t, 0.4);
+      wMid.g.setTargetAtTime((0.015 + 0.2 * gust * gust) * open + 0.05 * high, t, 0.4);
+      wMid.fs[0].setTargetAtTime((330 + 500 * gust) * 0.85, t, 0.5); wMid.fs[1].setTargetAtTime((330 + 500 * gust) * 1.18, t, 0.5);
+      wRus.g.setTargetAtTime(0.09 * (0.25 + 0.75 * veg) * gust * gust * low, t, 0.3);
+      wSalt.g.setTargetAtTime(0.05 * sand * sand * low, t, 0.3);
+      for (let k = 0; k < 2; k++) moan[k].f.setTargetAtTime(moan[k].f0 * (0.85 + 0.3 * gust), t, 0.8);
+      moan[0].g.setTargetAtTime(0.5 * gust, t, 0.6); moan[1].g.setTargetAtTime(0.25 + 0.7 * gust, t, 0.6);
       wetIn.gain.setTargetAtTime(0.05 + 0.83 * canyon, t, 0.4);
       chorus.gain.setTargetAtTime((0.012 + 0.03 * veg) * open * (1 - 0.8 * high), t, 1);
       // the six nearest singing spots get a voice; a singer hushes when you come close and starts again later
