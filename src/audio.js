@@ -15,6 +15,8 @@ function mkSound(ac) {
   const BQ = (type, frequency, Q, ...to) => N(BiquadFilterNode, { type, frequency, Q }, ...to);
   const nbuf = (secs, f) => { const n = round(sr * secs), b = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: sr }); f(b.getChannelData(0), n); return b; };
   const src = (buffer, playbackRate, ...to) => N(AudioBufferSourceNode, { buffer, loop: true, playbackRate }, ...to);
+  // a singer's tempo drifts a little, like a cricket's with the temperature
+  const drift = (s) => { src(wob, rr(0.04, 0.09), G(0.008 * s.playbackRate.value, s.playbackRate)); return s; };
   // every placed source feeds a lowpass first, which tick darkens with distance like air does
   const AP = new Float32Array(96), airF = [];
   const pan = (p, ref, roll, ...to) => {
@@ -28,21 +30,58 @@ function mkSound(ac) {
   const white = nbuf(5, (d, n) => { for (let i = 0; i < n; i++) d[i] = rnd() * 2 - 1; });
   // wob: a smooth random wander in -1..1 that loops cleanly, used to jitter pitch
   const wob = nbuf(9, (d, n) => { const K = 72, k = new Float32Array(K); for (let j = 0; j < K; j++) k[j] = rnd() * 2 - 1; for (let i = 0; i < n; i++) { const u = i / n * K, j = floor(u), w = 0.5 - 0.5 * cos(PI * (u - j)); d[i] = k[j] * (1 - w) + k[(j + 1) % K] * w; } });
-  // insects. field cricket: chirps of three or four pulses; tree cricket: a steady trill; katydid: dry ticking phrases
-  // as recorded: four or five pulses about 46 ms apart, a chirp every 0.4 s; each pulse a near-pure tone that starts
-  // at full strength, fades a little, and drops about 8% in pitch over its last half
-  const field = nbuf(7, (d, n) => {
-    for (let t = 0.1; t < 6.5; t += rr(0.36, 0.46)) {
-      const f = 4500 * rr(0.99, 1.01), sp = rr(0.044, 0.05);
+  // insects. every sound is a train of impulses (wing and file strikes) ringing through damped resonators, the way a
+  // singing wing does; the loops are long so no pattern repeats, and the tails wrap so each loop has no seam
+  const imp = (x, n, pos, a) => { const i = floor(pos), w = pos - i; x[(i % n + n) % n] += a * (1 - w); x[((i + 1) % n + n) % n] += a * w; };
+  // each resonator is scaled to unit gain at its peak, so g is a level; lvl is the loop's peak, or its rms when byRms is set
+  const ring = (d, x, n, rs, lvl, byRms) => {
+    const y = new Float32Array(n); let m = 1e-9;
+    for (const [f, Q, g] of rs) {
+      const r = exp(-PI * f / (Q * sr)), a1 = 2 * r * cos(TAU * f / sr), a2 = r * r, gn = g * (1 - r) * sqrt(1 - 2 * r * cos(2 * TAU * f / sr) + a2); let y1 = 0, y2 = 0;
+      for (let i = 0; i < 2 * n; i++) { const o = x[i % n] + a1 * y1 - a2 * y2; y2 = y1; y1 = o; if (i >= n) y[i - n] += o * gn; }
+    }
+    for (let i = 0; i < n; i++) m = byRms ? m + y[i] * y[i] : max(m, abs(y[i]));
+    const k = lvl / (byRms ? sqrt(m / n) : m);
+    for (let i = 0; i < n; i++) d[i] = y[i] * k;
+  };
+  // times of repeated events with random gaps, rescaled so the gap across the loop seam matches the rest
+  const beats = (len, lo, hi) => { const t = [0]; while (t[t.length - 1] < len - hi) t.push(t[t.length - 1] + rr(lo, hi)); const k = len / (t[t.length - 1] + rr(lo, hi)); return t.map((v) => v * k); };
+  // field cricket, as recorded: four or five pulses about 46 ms apart, a chirp every 0.4 s; each pulse starts at full
+  // strength, fades a little, and drops about 8% in pitch over its last half. the harp rings near 4.5 kHz
+  const field = nbuf(19, (d, n) => {
+    const x = new Float32Array(n);
+    for (const t of beats(19, 0.34, 0.48)) {
+      const f = 4500 * rr(0.985, 1.015), sp = rr(0.044, 0.05), A = rr(0.75, 1);
       for (let p = 0, np = rnd() < 0.6 ? 4 : 5; p < np; p++) {
-        const s = round((t + p * sp * rr(0.97, 1.03)) * sr), L = round(rr(0.02, 0.024) * sr), a = rr(0.5, 0.65);
-        for (let i = 0, ph = 0; i < L; i++) { const x = i / L, gl = x < 0.45 ? 0 : ((x - 0.45) / 0.55) ** 2; ph += TAU * f * (1 - 0.08 * gl) / sr; d[s + i] += (sin(ph) + 0.02 * sin(2 * ph)) * min(x / 0.12, 1) ** 2 * (1 - 0.55 * x) * min((1 - x) / 0.08, 1) * a; }
+        const s = (t + p * sp * rr(0.97, 1.03)) * sr, L = round(rr(0.019, 0.024) * sr), a = A * rr(0.8, 1);
+        for (let i = 0, ph = rnd(); i < L; i++) {
+          const u = i / L, gl = u < 0.45 ? 0 : ((u - 0.45) / 0.55) ** 2, fr = f * (1 - 0.08 * gl) / sr;
+          ph += fr; if (ph >= 1) { ph -= 1; imp(x, n, s + i - ph / fr, a * min(u / 0.12, 1) ** 2 * (1 - 0.55 * u) * min((1 - u) / 0.08, 1)); }
+        }
       }
     }
+    ring(d, x, n, [[4500, 14, 1], [9000, 10, 0.05]], 0.62);
   });
-  // the trill's pitch and pulse depth wander with whole cycles per loop, so the seam stays clean
-  const trill = nbuf(2, (d, n) => { for (let i = 0, ph = 0; i < n; i++) { const t = i / sr; ph += TAU * (2900 + 12 * sin(PI * t)) / sr; d[i] = (sin(ph) + 0.15 * sin(2 * ph)) * (0.5 - 0.5 * cos(TAU * 42 * t)) ** 2 * (0.85 + 0.15 * sin(TAU * 1.5 * t)) * 0.6; } });
-  const katy = nbuf(5.5, (d, n) => { for (let t = 0.2; t < 5; t += rr(1, 1.4)) for (let p = 0; p < 3; p++) { const s = round((t + p * 0.13) * sr), L = round(0.045 * sr); for (let i = 0; i < L; i++) d[s + i] += (rnd() * 2 - 1) * sin(TAU * 8700 * i / sr) * sin(PI * i / L) * 0.9; } });
+  // tree cricket: a steady trill of 42 pulses a second near 2.9 kHz; its pitch drifts and the pulses vary a little,
+  // with whole cycles per loop
+  const trill = nbuf(8, (d, n) => {
+    const x = new Float32Array(n);
+    for (let k = 0; k < 336; k++) {
+      const t = k / 42 + rr(-0.0004, 0.0004), f = (2900 + 12 * sin(TAU * t / 8) + 4 * sin(TAU * 5 * t / 8)) / sr, L = round(0.0125 * sr), a = (0.85 + 0.15 * sin(TAU * 12 * t / 8)) * rr(0.94, 1);
+      for (let i = 0, ph = 0; i < L; i++) { ph += f; if (ph >= 1) { ph -= 1; imp(x, n, t * sr + i - ph / f, a * sin(PI * i / L) ** 2); } }
+    }
+    ring(d, x, n, [[2900, 28, 1], [5800, 20, 0.12]], 0.55);
+  });
+  // katydid: dry phrases of two or three syllables, each a quick run of ticks that ring near 7.6 kHz
+  const katy = nbuf(11, (d, n) => {
+    const x = new Float32Array(n);
+    for (const t of beats(11, 1.1, 1.6)) {
+      for (let p = 0, np = rnd() < 0.5 ? 3 : 2, s = t; p < np; p++, s += rr(0.12, 0.16)) {
+        for (let k = 0, nt = round(rr(6, 10)), tk = s; k < nt; k++, tk += rr(0.0035, 0.0055)) imp(x, n, tk * sr, sin(PI * (0.15 + 0.85 * k / nt)) * rr(0.6, 1));
+      }
+    }
+    ring(d, x, n, [[7600, 7, 1], [5200, 5, 0.5]], 0.045, true);
+  });
   // canyon impulse response: quick slap echoes off close walls, then a short tail
   const ir = nbuf(2.6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / sr; d[i] = (rnd() * 2 - 1) * exp(-t * 2.4) * (1 - exp(-t * 60)) * 0.5; } for (const [t, a] of [[0.031, 0.9], [0.067, 0.7], [0.11, 0.5], [0.19, 0.35]]) d[round(t * sr)] += a; });
 
@@ -68,9 +107,9 @@ function mkSound(ac) {
   });
   // insect chorus bed: many unseen singers at their own rates, spread across the stereo field; and six placed singers
   const chorus = G(0, bus);
-  for (let i = 0; i < 6; i++) src(i & 1 ? field : trill, rr(0.9, 1.15), BQ('lowpass', 5200, 0.5, G(i & 1 ? 0.5 : 0.75, N(StereoPannerNode, { pan: (i / 5 * 2 - 1) * 0.8 }, chorus))));
+  for (let i = 0; i < 6; i++) drift(src(i & 1 ? field : trill, rr(0.9, 1.15), BQ('lowpass', 5200, 0.5, G(i & 1 ? 0.5 : 0.75, N(StereoPannerNode, { pan: (i / 5 * 2 - 1) * 0.8 }, chorus)))));
   const NV = 6, cg = [], cp = [], cSpot = new Int32Array(NV).fill(-1), cHush = new Float32Array(NV), spotUsed = new Uint8Array(SPOTS.cricket.length);
-  for (let i = 0; i < NV; i++) { cp[i] = pan([0, -500, 0], 2.2, 1.3, bus); cg[i] = G(0, cp[i]); src([field, katy, field, trill, field, katy][i], rr(0.9, 1.1), cg[i]); }
+  for (let i = 0; i < NV; i++) { cp[i] = pan([0, -500, 0], 2.2, 1.3, bus); cg[i] = G(0, cp[i]); drift(src([field, katy, field, trill, field, katy][i], rr(0.9, 1.1), cg[i])); }
   // pooled voices, built like a throat: two vocal-fold oscillators that beat slightly against each other, jitter in pitch and
   // shimmer in level, through the throat's resonances (fm: freq, Q, dB), a lowpass, then the envelope, air and panner.
   // o.frequency and o.detune are the shared pitch (Hz) and bend (cents) of both folds; breath is noise that follows the pitch
