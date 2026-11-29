@@ -15,6 +15,8 @@ git status --short && git diff --stat HEAD
 
 Review `.js`, `.mjs`, `.wgsl`, `.json` and Markdown. Skip `index.html`, `dev.html`, `node_modules` and anything under `assets/baked/` except its bake script. If the arguments name a commit range, review that instead. Don't report what `npm run check` catches (types, failing tests); step 5 fixes those.
 
+Unless the diff only touches prose (Markdown, MDX, plain text), start the `code-reviewer` agent in the background now, so it reviews while you do: "Review the uncommitted work in <repo root>." Pass the commit range too if the arguments named one.
+
 ## 2. Standards
 
 `AGENTS.md` is already loaded and is the standard. Open `tsconfig.json`, `engine/world.js` or `engine/shaderload.js` only when a finding depends on them.
@@ -46,6 +48,8 @@ Cite the `file:line` each finding is about. A claim about behavior points to the
 
 Fix each finding that survives. Leave one unfixed only for a good reason and say why. Take anything that's the user's call (a design choice, a waiver, a realism trade-off) to them as a **Question** instead of guessing.
 
+Wait for the `code-reviewer` agent before the report. Check each of its comments against the code the same way, and keep the ones that hold under this skill's severities with `(agent)` in the Finding column. Drop the rest and give the count dropped. If you fixed one of its Blockers or Suggestions, start the agent again on the new diff. Stop after three agent rounds and list what's still open as a **Question**.
+
 ## 4. Report
 
 Start with the count, such as `3 findings: 1 Blocker, 2 Nits`. With none, write `No findings` and skip the table.
@@ -64,5 +68,13 @@ npm run check 2>&1 | tail -40
 Fix failures and re-run until clean. Leave `npm run build` to CI.
 
 For a change to what the page shows or does, check it in Claude in Chrome at `http://localhost:8080/engine/` (or `/dev.html` for the legacy engine). Check for the server with `lsof -iTCP:8080 -sTCP:LISTEN`, and if it isn't running, start `npm run dev` in the background and leave it running. Look at the frame and the console. Don't run `tools/verify.mjs` unless the user asks. When the diff changes what a gate measures, name the gate and the command (`PAGE=engine node tools/verify.mjs views`, `bench`, `fly`) so a maintainer can run it against their server.
+
+When the line is `Ready to commit: yes`, record the tree so the `commit` skill can check it, after every fix and check is done:
+
+```bash
+~/.claude/scripts/tree-hash.sh > "$(git rev-parse --git-dir)/review-passed"
+```
+
+Otherwise run `rm -f "$(git rev-parse --git-dir)/review-passed"`.
 
 End with one line: `Ready to commit: yes`, or `no` and what's open.
