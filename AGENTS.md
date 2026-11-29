@@ -11,7 +11,7 @@ The project started as a one-file procedural demo in the spirit of [Abyssal Gard
 ## Hard rules
 
 - No libraries, engines or frameworks at runtime. Only open web standards: WebGPU and WGSL, Web Audio and AudioWorklet, WebXR, Web Workers, ES modules, the Fetch and Compression Streams APIs. Write the code yourself, including parsers, math and noise.
-- Build and verification tools are dev dependencies and never reach the page. Keep them few. `puppeteer-core` drives Chrome for verification, `typescript` with `@webgpu/types` type-checks the engine, `vitest` runs the unit tests, and `esbuild` builds the legacy engine.
+- Build and verification tools are dev dependencies and never reach the page. Keep them few. `puppeteer-core` drives Chrome for verification, `typescript` with `@webgpu/types` type-checks the engine, `vitest` runs the unit tests, `esbuild` builds the legacy engine, and `lefthook` runs `npm run check` before each push.
 - Everything is made by code. Heavy generation (high-resolution meshes, baked textures, impulse responses) may run ahead of time and ship as files under `assets/baked/`, but those files are a cache: a bake script in the repo regenerates every one of them. No scanned, downloaded or hand-authored assets.
 - The deliverable is a static site served over HTTP(S). `file://` doesn't need to work.
 - Target current stable Chrome on desktop and Safari on iOS (Chrome on iOS runs WebKit, so it's the same engine). Use the newest WebGPU features they ship (`shader-f16`, `subgroups`, `timestamp-query`, indirect drawing, and newer ones as they land). Check for each one at startup. A missing feature drops to a slower path or a lower tier, never to a broken page. Don't write fallbacks for any other browser.
@@ -54,7 +54,7 @@ Each target holds through the 60 s scripted fly-through, with the flashlight on 
 The new engine is under way in `engine/`. Until the new engine matches the old one, the old engine stays in place and keeps working:
 
 - `src/`, `template.html`, `build.mjs`: the legacy engine. It follows the old constraints and builds into the single file `index.html`. Fix it only if something breaks. Don't add features.
-- `engine/`: the new engine, plain ES modules and WGSL with no build step. Serve the project root with `node tools/serve.mjs` and open `/engine/`.
+- `engine/`: the new engine, plain ES modules and WGSL with no build step. Serve the project root with `npm run dev` (`tools/serve.mjs`, port 8080) and open `/engine/`.
   - `gpu.js`: adapter, features, HDR canvas setup and the startup tier timing.
   - `world.js`: the shared world layout, emitted as WGSL constants ahead of every shader.
   - `scene.js`: meshes and the instance list: terrain chunks, a reference lineup of spheres, a box and cylinders, scattered stand-ins, a cholla garden south of the start with a hero plant near the corridor, and a joshua tree grove with a hero tree near the start.
@@ -109,7 +109,7 @@ npm run check
 
 `npm run build` builds the legacy `index.html` and must also finish without errors. `npm run build:dev` writes `dev.html` for verification.
 
-CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it.
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it. Work on `main` and push to it; there are no task branches or pull requests. `lefthook.yml` runs `npm run check` before each push. Leave `npm run build` to CI.
 
 The engine stays plain JavaScript served as-is, with no compile step. Add JSDoc types where inference falls short; don't convert files to TypeScript.
 
