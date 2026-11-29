@@ -132,14 +132,18 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { if (e.code in KEYS) key[KEYS[e.code]] = 0; });
 addEventListener('mousemove', (e) => { if (document.pointerLockElement === cv) { F[MXA] += e.movementX; F[MYA] += e.movementY; } });
-addEventListener('mousedown', () => { if (!menu && mode === 1 && document.pointerLockElement === cv) startExposure(); });
+// close the menu only once the mouse is captured; chrome refuses a lock for a moment after esc
+const lockMouse = () => { const p = cv.requestPointerLock(); if (p) p.catch(() => {}); else openMenu(false); };
+addEventListener('mousedown', () => {
+  if (menu || auto || vrOn || !started) return;
+  if (document.pointerLockElement !== cv) lockMouse(); else if (mode === 1) startExposure();
+});
 addEventListener('blur', () => key.fill(0));
 addEventListener('resize', layoutCam);
 document.addEventListener('pointerlockchange', () => { if (!auto && started) openMenu(document.pointerLockElement !== cv); });
 $('go').onclick = () => {
   if (!started) { started = true; $('go').textContent = 'Resume'; tip('F flashlight   ·   C camera   ·   1–6 viewpoints'); }
-  startAudio(); openMenu(false);
-  cv.requestPointerLock()?.catch?.(() => {});
+  startAudio(); lockMouse();
 };
 
 // first frame, then show the start button
