@@ -291,13 +291,19 @@ function mkSound(ac) {
   const bbP = pan([0, -500, 0], 90, 1, bus), bbL = BQ('lowpass', 240, 0.7, bbP), bbN = G(0, bbL), bbR = G(0, bbP);
   N(ConstantSourceNode, { offset: 1 }, bbN); src(brown, 1, BQ('lowpass', 110, 0.7, bbR));
   bbL.connect(G(0.3, echoIn)); bbR.connect(G(0.2, echoIn));
-  // the beam-out: glassy inharmonic partials that flicker and climb, an airy rising rush, and the clap of air filling the space it leaves
-  const bmP = pan([0, -500, 0], 4, 1, bus), bmG = G(0, bmP), bmN = G(0, bmP), bmNF = BQ('bandpass', 1000, 1.4, bmN), bmK = G(0, bmP), bmKo = osc('sine', 60, bmK);
-  src(white, 1, bmNF); src(brown, 1, BQ('lowpass', 260, 0.7, G(2, bmK))); bmG.connect(G(0.08, echoIn)); bmK.connect(G(0.1, echoIn));
-  const bmO = [];
+  // the beam-out: a glassy ring of noise through very narrow inharmonic resonances, like a rubbed glass, that flickers and
+  // climbs; the crackle of tiny sparks; an airy rising rush; and air slamming into the space it leaves, a low burst and a crack
+  const spark = nbuf(4, (d, n) => { for (let i = 0; i < n; i++) if (rnd() < 0.006) { const a = (rnd() < 0.5 ? -1 : 1) * rnd() ** 2; for (let j = 0; j < 12; j++) d[(i + j) % n] += a * exp(-j / 3); } });
+  const bmP = pan([0, -500, 0], 4, 1, bus), bmG = G(0, bmP), bmN = G(0, bmP), bmNF = BQ('bandpass', 1000, 1.4, bmN), bmK = G(0, bmP), bmX = G(0, bmP), bmC = G(0, bmP);
+  src(white, 1, bmNF); src(brown, 1, BQ('lowpass', 260, 0.7, G(3, bmK))); src(white, 1, BQ('bandpass', 1800, 0.8, bmX)); src(spark, 1, BQ('highpass', 2500, 0.7, bmC));
+  bmG.connect(G(0.08, echoIn)); bmK.connect(G(0.1, echoIn)); bmX.connect(G(0.08, echoIn));
+  const bmO = [], bmF = [];
   for (let i = 0; i < 10; i++) {
-    const pg = G(0.5, bmG); src(wob, rr(4, 9), G(0.5, pg.gain));
-    bmO[i] = osc('sine', 520 * [1, 2.32, 4.25, 6.63, 9.38][i >> 1] * (i & 1 ? 1.004 : 1), G(0.3 / (1 + i / 2), pg));
+    const pg = G(0.5, bmG), f = 520 * [1, 2.32, 4.25, 6.63, 9.38][i >> 1] * (i & 1 ? 1.004 : 1);
+    src(wob, rr(4, 9), G(0.5, pg.gain));
+    // white noise through a bandpass of this Q keeps about 0.577 * sqrt(pi f / 2Q / nyquist) of its level; made up to a sine of this gain
+    bmO[i] = BQ('bandpass', f, 300, G(0.3 / (1 + i / 2) * 0.707 / (0.577 * sqrt(PI * f / 600 / (sr / 2))), pg)); bmF[i] = f;
+    src(white, rr(0.9, 1.1), bmO[i]);
   }
   let iScur = 0;
 
@@ -509,12 +515,13 @@ function mkSound(ac) {
     // the beam-out: the partials climb and flicker, the rush rises through the spectrum, and air claps in as the body goes
     beam(t, x, y, z) {
       place(bmP, x, y, z, t);
-      for (let i = 0; i < bmO.length; i++) { const d = bmO[i].detune; d.cancelScheduledValues(t); d.setValueAtTime(-300, t); d.linearRampToValueAtTime(700, t + 1.9); }
-      const g = bmG.gain, h = bmN.gain, hf = bmNF.frequency, k = bmK.gain, kf = bmKo.frequency, tc = t + 1.75;
+      for (let i = 0; i < bmO.length; i++) { const f = bmO[i].frequency; f.cancelScheduledValues(t); f.setValueAtTime(bmF[i] * 0.841, t); f.exponentialRampToValueAtTime(bmF[i] * 1.498, t + 1.9); }
+      const g = bmG.gain, h = bmN.gain, hf = bmNF.frequency, k = bmK.gain, c = bmC.gain, tc = t + 1.75;
       g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(0.16, t + 0.4); g.setValueAtTime(0.16, t + 1.3); g.linearRampToValueAtTime(0, tc + 0.05);
       h.cancelScheduledValues(t); h.setValueAtTime(0, t); h.linearRampToValueAtTime(0.12, t + 0.5); h.linearRampToValueAtTime(0.18, tc - 0.1); h.linearRampToValueAtTime(0, tc + 0.02);
       hf.cancelScheduledValues(t); hf.setValueAtTime(600, t); hf.exponentialRampToValueAtTime(9000, tc);
-      k.cancelScheduledValues(t); hit(k, tc, 0.6, 0.08); kf.cancelScheduledValues(t); kf.setValueAtTime(80, tc); kf.exponentialRampToValueAtTime(38, tc + 0.3);
+      c.cancelScheduledValues(t); c.setValueAtTime(0, t); c.linearRampToValueAtTime(0.5, t + 0.36); c.setValueAtTime(0.5, t + 1.26); c.linearRampToValueAtTime(0, tc);
+      k.cancelScheduledValues(t); hit(k, tc, 0.6, 0.08); bmX.gain.cancelScheduledValues(t); hit(bmX.gain, tc, 0.3, 0.012);
     },
     // n = 1: a tactile switch, press then latch. n = 2: the shutter: mirror up with a thump, two curtains, mirror back, the motor recocks
     click(t, n) {
