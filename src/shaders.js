@@ -250,7 +250,7 @@ fn meshPos(p0: vec3f, n0: vec3f, a: vec4f, i0: vec4f, i1: vec4f, i2: vec4f) -> M
   }
   let fade = 1. - smoothstep(.72, 1., distance(i0.xyz, g.cam.xyz)/i2.w);
   var w = qrot(i1, p*i0.w*fade) + i0.xyz;
-  if (a.w == 1.) {
+  if (floor(a.w) == 1.) {
     let ph = dot(w.xz, vec2f(.045, .017)) - g.misc.y*.7;
     let gust = (.25 + g.misc.x)*(.6 + .4*sin(ph)) ;
     let sw = a.y*i0.w*gust*(.5 + .5*sin(g.misc.y*2.1 + i2.x*6.3 + w.x*.8 + w.y*1.7));
