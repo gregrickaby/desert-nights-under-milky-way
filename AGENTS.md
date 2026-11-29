@@ -109,7 +109,7 @@ npm run check
 
 `npm run build` builds the legacy `index.html` and must also finish without errors. `npm run build:dev` writes `dev.html` for verification.
 
-CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it. Work on `main` and push to it; there are no task branches or pull requests. `lefthook.yml` runs `npm run check` before each push. Leave `npm run build` to CI.
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request against it. `.github/workflows/pages.yml` deploys every push to `main` to GitHub Pages: the legacy `index.html` at the root and the new engine at `/engine/`. Work on `main` and push to it; there are no task branches or pull requests. `lefthook.yml` runs `npm run check` before each push. Leave `npm run build` to CI.
 
 The engine stays plain JavaScript served as-is, with no compile step. Add JSDoc types where inference falls short; don't convert files to TypeScript.
 
