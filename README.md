@@ -56,7 +56,7 @@ A photo is a real long exposure. The scene is rendered many times while the sky 
 
 ## Sound
 
-The sound is synthesized live and placed in 3D. You hear wind that rises in gusts, rustles the brush and blows sand in the strong ones, and wind moaning through the arch and the canyon mouth. Crickets and katydids go quiet when you walk up to them. Coyotes call far off, along with an owl and a poorwill. A rattlesnake warns you if you pass low over the wrong rock, the windmill creaks and gurgles water into its tank, and animals scurry when they run. Inside the slot canyon everything echoes.
+The sound is synthesized live and placed in 3D. You hear wind that rises in gusts, rustles the brush and blows sand in the strong ones, and wind moaning through the arch and the canyon mouth. Crickets and katydids go quiet when you walk up to them. Coyotes call far off, along with an owl and a poorwill. A rattlesnake warns you if you pass low over the wrong rock, and its buzz jumps faster if you get too close. The windmill creaks and gurgles water into its tank, and animals scurry when they run. Inside the slot canyon everything echoes.
 
 ## In VR
 
