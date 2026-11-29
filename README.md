@@ -4,7 +4,7 @@
 
 An American Southwest desert night that you can walk and fly through in your browser. There's no moon, just sandstone, hoodoos, Joshua trees and cholla under the Milky Way. You carry a flashlight, animals' eyes shine back at you, and a camera lets you take long exposures of the sky.
 
-All of it is made by code, with no images, 3D models or sound files. The whole desert fits in one HTML file of about 135 KB.
+All of it is made by code, with no images, 3D models or sound files. The whole desert fits in one HTML file of about 180 KB.
 
 ## Try it
 
