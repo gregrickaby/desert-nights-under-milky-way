@@ -140,7 +140,8 @@ function buildSetPieces() {
 // with fallen joints around its foot. joints come in four shapes, each a tubercled mesh for close up and a smooth one
 // further out; eight template plants are grown from them, and each is also baked whole into one far mesh.
 // the joint shapes are in the layout at the top of shaders.js. joint instances use the mesh instance layout:
-// position, scale, rotation, unused, age (0 fresh, 1 dead), occlusion, fade distance
+// position, scale, rotation, halo (how far the shader's spine halo stands in for real spines), age (0 fresh, 1 dead),
+// occlusion, fade distance
 const CJ_NV = 4, CJ_NT = 8;
 const cjRows = (v) => round(CJ_LEN[v] / CJ_ROW);
 // radius profile along the joint: closed at both ends, widest a little past the middle
@@ -253,6 +254,20 @@ const cjGrow = (size) => {
   }
   return out;
 };
+// areoles sit just above the top of each tubercle, except in the neck row and right at the tip. 8 floats each:
+// position and outward normal, each padded to a vec4, CJ_MAXA slots per shape; CJA_N[v] is how many shape v has
+const CJA = new Float32Array(CJ_NV * CJ_MAXA * 8), CJA_N = new Int32Array(CJ_NV);
+for (let v = 0; v < CJ_NV; v++) {
+  const p = [0, 0, 0], n = [0, 0, 0], R = cjRows(v);
+  for (let j = 1; j < R; j++) for (let i = 0; i < CJ_AROUND; i++) {
+    const t = (j + 0.78) / R;
+    if (t > 0.985) continue;
+    const phi = ((i + 0.5 + 0.5 * (j & 1) + CJ_TWIST * j) / CJ_AROUND) * TAU;
+    cjPoint(v, t, phi, 1, p); cjNormal(v, t, phi, n);
+    CJA.set(p, (v * CJ_MAXA + CJA_N[v]) * 8); CJA.set(n, (v * CJ_MAXA + CJA_N[v]) * 8 + 4);
+    CJA_N[v]++;
+  }
+}
 // the templates: joints in plant space grouped by shape, CJT_O[t * 5 + v] the first of shape v in template t
 let CJT, CJT_O;
 // placed plants: position, scale, rotation, template, fade distance; fallen joints in world space, grouped by plant and shape

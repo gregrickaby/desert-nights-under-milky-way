@@ -33,7 +33,7 @@ The ground and the rock walls are solid. You pass through plants, loose rocks, t
 
 - The Milky Way with its bright core, dust lanes and star clouds. About nine thousand bright stars twinkle near the horizon. There's green airglow, zodiacal light, and now and then a meteor or a satellite.
 - Layered sandstone: mesas and buttes, an arch that frames the galactic core from where you start, a balanced rock, hoodoo gardens and a slot canyon you can fly through.
-- Joshua trees, sagebrush, yucca, cholla and creosote that move in the gusts.
+- Joshua trees, sagebrush, yucca and creosote that move in the gusts, and teddy bear cholla whose golden spines catch the flashlight.
 - Kit foxes, jackrabbits, kangaroo rats, a great horned owl on a dead snag, coyotes that keep their distance, moths and scorpions. Their eyes shine only when the flashlight hits them, each animal in its own color. Animals stop and look at the light, and run if you come close.
 - A half-buried 1950s pickup, a windmill over a stock tank that mirrors the stars, and a petroglyph panel at the foot of the east mesa.
 - Under ultraviolet light the scorpions glow cyan-green and a few pebbles fluoresce.

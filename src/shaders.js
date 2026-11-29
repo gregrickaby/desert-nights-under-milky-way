@@ -25,6 +25,8 @@ const slotHW = (s, h, side, Hh) => {
 // then the tubercles: how many around, row spacing along the joint, how far each row turns, height, and width as a share of the spacing
 const CJ_LEN = [0.07, 0.095, 0.12, 0.145], CJ_BEND = [0.04, 0.07, 0.05, 0.03], CJ_R = 0.022;
 const CJ_AROUND = 12, CJ_ROW = 0.0095, CJ_TWIST = 0.17, CJ_TUB = 0.0022, CJ_TUBW = 0.72;
+// areole slots per joint shape: one per tubercle of the longest shape, less its neck row
+const CJ_MAXA = (round(max(...CJ_LEN) / CJ_ROW) - 1) * CJ_AROUND;
 const f1 = (v) => (Number.isInteger(v) ? v + '.' : '' + v);
 const LAYOUT = `const NM=${MESAS.length};const MS=array<vec4f,${MESAS.length * 2}>(${MESAS.map((m) => `vec4f(${m.slice(0, 4).map(f1)}),vec4f(${f1(m[4])},${f1(m[5])},0.,0.)`)});
 const ND=${DOMES.length};const DM=array<vec4f,${DOMES.length}>(${DOMES.map((d) => `vec4f(${d.map(f1)})`)});
@@ -254,17 +256,93 @@ fn terrainPos(a: vec3f, inst: vec4f) -> vec3f {
 }
 `;
 
+// ---- cholla spines, shared by the colour and shadow passes ----
+// thin cones growing from each joint's areoles, drawn as ribbons facing the eye or the flashlight. a ribbon is never
+// narrower than a pixel; when the spine is thinner its cover drops to the share of the pixel it fills. the draw's base
+// vertex carries the joint shape in bits 20-21 and the density in bit 22: all 8 spines of each areole, or 3 of them
+const SH_SPINE = /*wgsl*/`
+@group(1) @binding(4) var<storage, read> areo: array<vec4f>;
+const SPA = 8u; const MAXA = ${CJ_MAXA}u;
+// base and tip radius in metres at joint scale 1
+const SR0 = .0005; const SR1 = .00008;
+const OFF = vec4f(9., 9., 0., 1.);
+fn pcg(v: u32) -> u32 { let s = v*747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s)*277803737u; return (w >> 22u) ^ w; }
+fn unit(h: u32) -> f32 { return f32(h >> 8u)/16777216.; }
+struct Spine { base: vec3f, dir: vec3f, nrm: vec3f, len: f32, rad: f32, age: f32, id: u32, ok: bool };
+// spine q of a joint instance; the hashes start from the joint's position, which stays the same from frame to frame
+fn spineAt(vi: u32, i0: vec4f, i1: vec4f, i2: vec4f) -> Spine {
+  var s: Spine;
+  let v = (vi >> 20u) & 3u; let perA = select(SPA, 3u, (vi >> 22u) == 1u);
+  let q = (vi & 0xfffffu)/4u; let a = q/perA;
+  // the sparser level keeps a spread-out subset of the full set
+  let kf = (q % perA)*SPA/perA;
+  let A = areo[(v*MAXA + a)*2u]; let B = areo[(v*MAXA + a)*2u + 1u];
+  let jid = pcg(bitcast<u32>(i0.x) ^ pcg(bitcast<u32>(i0.y) ^ pcg(bitcast<u32>(i0.z))));
+  let h0 = pcg(jid + a*131u + kf*7u + 17u); let h1 = pcg(h0); let h2 = pcg(h1);
+  // inside a cone around the areole normal, the first spine near its centre, all bent a little up the joint
+  let n = B.xyz;
+  let t1 = normalize(cross(n, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(n.y) < .9))); let t2 = cross(n, t1);
+  let ct = mix(1., select(cos(1.4), cos(.17), kf == 0u), unit(h0)); let st = sqrt(max(1. - ct*ct, 0.));
+  let ps = unit(h1)*6.2831853;
+  let dj = normalize(n*ct + (t1*cos(ps) + t2*sin(ps))*st + vec3f(0., .3, 0.));
+  // the same shrink as meshPos near the fade distance, so the spines stay on their joint
+  let sc = i0.w*(1. - smoothstep(.72, 1., distance(i0.xyz, g.cam.xyz)/i2.w));
+  s.base = i0.xyz + qrot(i1, A.xyz*sc); s.dir = qrot(i1, dj); s.nrm = qrot(i1, n);
+  s.len = (.011 + .014*unit(h2))*select(1., 1.15, kf == 0u)*sc;
+  s.rad = SR0*sc*f32(SPA)/f32(perA);
+  s.age = clamp(i2.y + .25*(unit(pcg(h2)) - .5), 0., 1.);
+  s.id = pcg(h2 + 7u);
+  // the oldest spines on the trunk have mostly broken off
+  s.ok = unit(pcg(h2 + 1u)) > i2.y*.55;
+  return s;
+}
+// corner c of a spine's ribbon: bit 0 is base or tip, bit 1 the side. pm is one pixel in metres per metre away
+struct Corner { p: vec3f, y: f32, cov: f32, t: f32 };
+fn corner(s: Spine, c: u32, eye: vec3f, pm: f32) -> Corner {
+  var o: Corner;
+  o.t = f32(c & 1u); o.y = f32(c >> 1u)*2. - 1.;
+  let p = s.base + s.dir*(s.len*o.t); let e = eye - p;
+  let side = normalize(cross(s.dir, e) + vec3f(1e-7, 0., 0.));
+  let r = mix(s.rad, s.rad*(SR1/SR0), o.t); let w = max(r, .75*length(e)*pm);
+  o.cov = r/w; o.p = p + side*(w*o.y);
+  return o;
+}
+// whether a joint and its spines lie wholly outside the view of matrix m, tested on a sphere before any spine is built
+fn jointOut(m: mat4x4f, i0: vec4f) -> bool {
+  let r = .25*i0.w; let c = m*vec4f(i0.xyz, 1.); let w = length(vec3f(m[0].w, m[1].w, m[2].w));
+  let rx = r*(length(vec3f(m[0].x, m[1].x, m[2].x)) + w); let ry = r*(length(vec3f(m[0].y, m[1].y, m[2].y)) + w);
+  return c.w < -r*w || abs(c.x) - c.w > rx || abs(c.y) - c.w > ry;
+}
+// a cylinder's cover across the ribbon, averaging 1
+fn spineCover(cov: f32, y: f32) -> f32 { return min(1., cov*1.5*(1. - y*y)); }`;
+
 // ---- flashlight shadow map: depth only ----
 const SH_SHADOW = /*wgsl*/`
 ${SH_G}
+${SH_SPINE}
 @vertex fn vsT(@location(0) a: vec3f, @location(1) inst: vec4f) -> @builtin(position) vec4f { return g.lvp*vec4f(terrainPos(a, inst), 1.); }
 @vertex fn vsM(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) a: vec4f, @location(3) i0: vec4f, @location(4) i1: vec4f, @location(5) i2: vec4f) -> @builtin(position) vec4f {
   return g.lvp*vec4f(meshPos(p, n, a, i0, i1, i2).p, 1.);
-}`;
+}
+// spine shadows: each stretch of a spine is in or out by a fixed hash, so the shadow holds still and its average darkness is right
+struct PS { @builtin(position) pos: vec4f, @location(0) y: f32, @location(1) cov: f32, @location(2) t: f32, @location(3) @interpolate(flat) id: u32 };
+@vertex fn vsSpine(@builtin(vertex_index) vi: u32, @location(0) i0: vec4f, @location(1) i1: vec4f, @location(2) i2: vec4f) -> PS {
+  var o: PS; o.pos = OFF;
+  let keep = 1. - i2.x;
+  if (keep <= 0. || jointOut(g.lvp, i0)) { return o; }
+  let s = spineAt(vi, i0, i1, i2);
+  if (!s.ok) { return o; }
+  // one shadow texel per metre from the light: the map spans 2 tan 48 over 2048 texels
+  let c = corner(s, vi & 3u, g.lpos.xyz, 2.2214/2048.);
+  o.pos = g.lvp*vec4f(c.p, 1.); o.y = c.y; o.cov = c.cov*keep; o.t = c.t; o.id = s.id;
+  return o;
+}
+@fragment fn fsSpine(i: PS) { if (spineCover(i.cov, i.y) <= unit(pcg(i.id + u32(i.t*12.)))) { discard; } }`;
 
 // ---- the scene ----
 const SH_SCENE = /*wgsl*/`
 ${SH_G}
+${SH_SPINE}
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var noiseT: texture_2d<f32>;
 @group(0) @binding(3) var strataT: texture_2d<f32>;
@@ -538,9 +616,12 @@ fn cjTub(rows: f32, t: f32, phi: f32) -> f32 {
     let nz = textureSampleLevel(noiseT, smp, P.xz*1.3 + P.y*.7, clamp(log2(px*1.3*256.), 0., 8.));
     let rim = pow(1. - abs(dot(normalize(i.n), V)), 2.);
     let body = mix(vec3f(.055, .042, .03), vec3f(.15, .18, .09), fresh);
-    let spine = mix(vec3f(.19, .16, .13), vec3f(.50, .45, .31), fresh);
-    s.alb = mix(body, spine, mix(.12, .2, fresh) + mix(.5, .7, fresh)*rim)*(.7 + .6*nz.g); s.rough = .6; s.spec = .1;
-    s.fl = vec3f(.3, .25, .1)*rim*fresh;
+    let spine = mix(SDEAD, SGOLD, fresh);
+    // the halo stands in for real spines once they are too thin to draw: i2.x is how far it has taken over.
+    // it is the spines' colour, and thins as theirs do where the old ones have broken off
+    let hw = i.i2.x*(1. - .55*age);
+    s.alb = mix(body, spine, (mix(.12, .2, fresh) + mix(.5, .7, fresh)*rim)*hw)*(.7 + .6*nz.g); s.rough = .6; s.spec = .1;
+    s.fl = vec3f(.3, .25, .1)*rim*fresh*hw;
   } else if (m == 7) { s.alb = vec3f(.09, .08, .07)*(.35 + 1.1*nL.g)*(.6 + .8*smoothstep(.3, .7, textureSampleLevel(noiseT, smp, vec2f(i.lp.x*3. + i.lp.z*3., i.lp.y*.25), 0.).r)); s.n = normalize(N + (nL.rgb - .5)*.6); }
   else if (m == 8) {
     // rusted steel with what is left of the paint
@@ -699,6 +780,72 @@ fn h13(n: f32) -> vec3f { return fract(sin(vec3f(n, n + 17.13, n + 41.71)*vec3f(
   o.col = lcol()*I*.5*smoothstep(4., 20., I)*min(1./(grow*grow), 1.)*smoothstep(.15, .5, cp.w);
   o.pos = vec4f(cp.xy + q*size*grow*vec2f(g.res.y/g.res.x, 1.)/1.5, cp.z, cp.w);
   return o;
+}
+
+// ---- cholla spines ----
+// spine colour, fresh straw-cream and old grey-brown, and the tint of light passing once through a spine
+const SGOLD = vec3f(.56, .54, .30); const SDEAD = vec3f(.10, .08, .06); const STINT = vec3f(.94, .90, .62);
+fn lobe(x: f32, b: f32) -> f32 { return exp(-x*x/(2.*b*b))/(2.5066283*b); }
+// light leaving a spine with tangent tg towards V, lit from L: a diffuse cylinder plus the three marschner lobes
+// (reflection, transmission, internal reflection) after karis 2016; times pi, like the rest of the scene's lighting
+fn spineBsdf(tg: vec3f, V: vec3f, L: vec3f, alb: vec3f, age: f32) -> vec3f {
+  let si = dot(L, tg); let so = dot(V, tg);
+  let lp = L - tg*si; let vp = V - tg*so;
+  let cphi = dot(lp, vp)*inverseSqrt(max(dot(lp, lp)*dot(vp, vp), 1e-8));
+  let cti = sqrt(max(1. - si*si, 0.)); let sh = si + so;
+  let fr = .04 + .96*pow(1. - sqrt(clamp(.5 + .5*dot(L, V), 0., 1.)), 5.);
+  let r = lobe(sh + .1, .12)*.25*sqrt(clamp(.5 + .5*cphi, 0., 1.))*fr;
+  // dead spines have lost their translucency
+  let tint = mix(STINT, vec3f(.2), age);
+  let tt = lobe(sh - .05, .06)*exp(-3.65*cphi - 3.98)*tint*.92;
+  let trt = lobe(sh - .15, .24)*exp(17.*cphi - 16.78)*tint*tint*.04;
+  return (alb/3.14159265*cti*.7 + (vec3f(r) + tt + trt)*cti)*3.14159265;
+}
+// one filtered tap of the flashlight shadow, for things a pixel or two wide
+fn shadow1(P: vec3f) -> f32 {
+  let q = g.lvp*vec4f(P, 1.);
+  if (q.w <= 0.) { return 1.; }
+  return textureSampleCompareLevel(shadowT, shadowS, q.xy/q.w*vec2f(.5, -.5) + .5, .06/q.w);
+}
+// lit per vertex: a spine is a pixel or two wide, and its light hardly changes along it
+struct PV { @builtin(position) pos: vec4f, @location(0) col: vec3f, @location(1) y: f32, @location(2) cov: f32 };
+@vertex fn vsSpine(@builtin(vertex_index) vi: u32, @location(0) i0: vec4f, @location(1) i1: vec4f, @location(2) i2: vec4f) -> PV {
+  var o: PV; o.pos = OFF;
+  // the joint's halo stands in for the spines as they thin out with distance
+  let keep = 1. - i2.x;
+  if (keep <= 0. || jointOut(g.vp, i0)) { return o; }
+  let s = spineAt(vi, i0, i1, i2);
+  if (!s.ok) { return o; }
+  // areoles turned well away are hidden behind the joint; spines out of view are dropped before any lighting
+  let e = g.cam.xyz - s.base;
+  if (dot(s.nrm, e) < -.5*length(e)) { return o; }
+  // a spine is out when both its ends are past the same edge, the ribbon's pixel of width aside
+  let cb = g.vp*vec4f(s.base, 1.); let ct = g.vp*vec4f(s.base + s.dir*s.len, 1.);
+  let ob = vec4f(cb.xy, -cb.xy) - cb.w*1.01; let ot = vec4f(ct.xy, -ct.xy) - ct.w*1.01;
+  if ((cb.w < 0. && ct.w < 0.) || any(min(ob, ot) > vec4f(0.))) { return o; }
+  let c = corner(s, vi & 3u, g.cam.xyz, 2.*length(g.ry.xyz)/g.res.y);
+  let fresh = 1. - smoothstep(.3, .9, s.age); let alb = mix(SDEAD, SGOLD, fresh);
+  // sky light, dimmer deep in the spine mat by the stem
+  var col = alb*skyAmb(normalize(s.nrm + s.dir))*mix(.35, 1., c.t)*i2.z;
+  if (g.lpos.w > 0.) {
+    let I = spot(c.p);
+    if (I > 0.) {
+      let tl = g.lpos.xyz - c.p; let d2 = dot(tl, tl); let L = tl*inverseSqrt(d2);
+      // the lookup steps towards the light so a spine does not shadow itself
+      let sh = shadow1(c.p + L*(.006 + .002*sqrt(d2)));
+      col += (spineBsdf(s.dir, normalize(g.cam.xyz - c.p), L, alb, s.age)*lcol() + vec3f(.3, .25, .1)*fresh*luv())*I*sh;
+    }
+  }
+  o.col = col; o.cov = c.cov*keep; o.y = c.y;
+  o.pos = g.vp*vec4f(c.p, 1.);
+  return o;
+}
+// blended by the share of the pixel the spine covers. the spines are all much the same colour, so their order hardly
+// shows. the beam's dust in front of a spine is already in the surface behind it, and is faint next to the lit spine
+@fragment fn fsSpine(i: PV) -> @location(0) vec4f {
+  let a = spineCover(i.cov, i.y);
+  if (a < .004) { discard; }
+  return vec4f(i.col, a);
 }`;
 
 // ---- glare: a half-resolution chain blurred down and back up, as the eye's and lens's scattered light ----

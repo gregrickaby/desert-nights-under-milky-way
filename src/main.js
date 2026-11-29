@@ -195,6 +195,10 @@ const cjN = new Int32Array(20), cjAt = new Int32Array(20), cjFill = new Int32Arr
 const cjVB = gpu.createBuffer({ size: NCJ * IS * 4, usage: BU.VERTEX | BU.COPY_DST }), cfVB = gpu.createBuffer({ size: NCH * IS * 4, usage: BU.VERTEX | BU.COPY_DST });
 // first index and index count of each bucket's mesh; shadow-only joints are smooth
 const CJM = new Int32Array(40), CFM = new Int32Array(CJ_NT * 2);
+// spines: the areole table, and one ribbon of 4 corners per spine, CJ_MAXA areoles of 8 spines at most per joint
+const areoBuf = buf(CJA, BU.STORAGE), SPI = new Uint16Array(CJ_MAXA * 8 * 6);
+for (let q = 0; q < CJ_MAXA * 8; q++) SPI.set([4 * q, 4 * q + 1, 4 * q + 2, 4 * q + 1, 4 * q + 3, 4 * q + 2], q * 6);
+const spineIB = buf(SPI, BU.INDEX);
 for (let k = 0; k < 20; k++) { const m = MESH[(k < 4 ? 'cjointHi' : 'cjointLo') + (k & 3)]; CJM[k * 2] = m.first; CJM[k * 2 + 1] = m.count; }
 for (let t = 0; t < CJ_NT; t++) { CFM[t * 2] = MESH['cfar' + t].first; CFM[t * 2 + 1] = MESH['cfar' + t].count; }
 // lowest and highest ground in every cell, for culling
@@ -247,13 +251,17 @@ const BGL_TERR = bgl([{ visibility: VF, buffer: {} }, { visibility: SS.VERTEX, t
 const BGL_SHG = bgl([{ visibility: SS.VERTEX, buffer: {} }]);
 const PL_SCENE = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SCENE] }), PL_TERR = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SCENE, BGL_TERR] });
 const PL_SH = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SHG] }), PL_SHT = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SHG, BGL_TERR] });
+// the cholla's areole table, after the terrain's bindings in group 1
+const BGL_SPINE = gpu.createBindGroupLayout({ entries: [{ binding: 4, visibility: SS.VERTEX, buffer: { type: 'read-only-storage' } }] });
+const PL_SPINE = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SCENE, BGL_SPINE] }), PL_SHS = gpu.createPipelineLayout({ bindGroupLayouts: [BGL_SHG, BGL_SPINE] });
 const va = (stride, step, loc, n) => ({ arrayStride: stride, stepMode: step, attributes: Array.from({ length: n.length }, (_, i) => ({ shaderLocation: loc + i, offset: n.slice(0, i).reduce((a, b) => a + b, 0) * 4, format: 'float32x' + n[i] })) });
 const VB_MESH = [va(40, 'vertex', 0, [3, 3, 4]), va(48, 'instance', 3, [4, 4, 4])], VB_TERR = [va(12, 'vertex', 0, [3]), va(16, 'instance', 1, [4])];
 const VB_STAR = [va(32, 'instance', 0, [4, 4])], VB_3 = [va(48, 'instance', 0, [4, 4, 4])];
 const scM = shader(SH_SCENE.replace('SKYSH_', SKYSH).replace('AMBV_', AMB.toFixed(3))), shM = shader(SH_SHADOW);
 const ADD = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
+const OVER = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
 const pipe = (layout, module, vs, fs, buffers, samples, o = {}) => gpu.createRenderPipelineAsync({
-  layout, vertex: { module, entryPoint: vs, buffers }, fragment: fs ? { module, entryPoint: fs, targets: [{ format: HDR, blend: o.blend }] } : undefined,
+  layout, vertex: { module, entryPoint: vs, buffers }, fragment: fs ? { module, entryPoint: fs, targets: o.depth ? [] : [{ format: HDR, blend: o.blend }] } : undefined,
   primitive: { topology: o.strip ? 'triangle-strip' : 'triangle-list', cullMode: o.cull || 'none' },
   depthStencil: { format: DEPTH, depthWriteEnabled: !o.blend && !o.sky, depthCompare: o.sky ? 'greater-equal' : o.blend ? 'greater-equal' : 'greater' }, multisample: { count: samples },
 });
@@ -262,11 +270,12 @@ const scenePipes = async (s) => {
     pipe(PL_TERR, scM, 'vsT', 'fsT', VB_TERR, s), pipe(PL_SCENE, scM, 'vsM', 'fsM', VB_MESH, s, { cull: 'back' }), pipe(PL_SCENE, scM, 'vsM', 'fsM', VB_MESH, s),
     pipe(PL_SCENE, scM, 'vsSky', 'fsSky', [], s, { sky: 1 }), pipe(PL_SCENE, scM, 'vsStar', 'fsStar', VB_STAR, s, { blend: ADD, strip: 1 }),
     pipe(PL_SCENE, scM, 'vsStreak', 'fsStreak', VB_3, s, { blend: ADD, strip: 1 }), pipe(PL_SCENE, scM, 'vsGlow', 'fsGlow', VB_3, s, { blend: ADD, strip: 1 }),
-    pipe(PL_SCENE, scM, 'vsMote', 'fsGlow', [], s, { blend: ADD, strip: 1 }),
+    pipe(PL_SCENE, scM, 'vsMote', 'fsGlow', [], s, { blend: ADD, strip: 1 }), pipe(PL_SPINE, scM, 'vsSpine', 'fsSpine', VB_3, s, { blend: OVER }),
   ]);
-  return { terr: p[0], back: p[1], both: p[2], sky: p[3], star: p[4], streak: p[5], glow: p[6], mote: p[7] };
+  return { terr: p[0], back: p[1], both: p[2], sky: p[3], star: p[4], streak: p[5], glow: p[6], mote: p[7], spine: p[8] };
 };
-const [PMS, PSS, shTerr, shMesh] = await Promise.all([scenePipes(AA), scenePipes(1), pipe(PL_SHT, shM, 'vsT', null, VB_TERR, 1), pipe(PL_SH, shM, 'vsM', null, VB_MESH, 1)]);
+const [PMS, PSS, shTerr, shMesh, shSpine] = await Promise.all([scenePipes(AA), scenePipes(1), pipe(PL_SHT, shM, 'vsT', null, VB_TERR, 1), pipe(PL_SH, shM, 'vsM', null, VB_MESH, 1),
+  pipe(PL_SHS, shM, 'vsSpine', 'fsSpine', VB_3, 1, { depth: 1 })]);
 const postSdr = fullPipe(SH_POST, [FMT]), postHdr = fullPipe(SH_POST, [HDR]), glDown = fullPipe(SH_BLOOMD, [HDR]), glUp = fullPipe(SH_BLOOMU, [HDR], ADD);
 
 // ---- per-view uniforms ----
@@ -276,6 +285,7 @@ const shadowTex = tex(SHN, SHN, DEPTH, TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING
 const sceneBG = (g) => gpu.createBindGroup({ layout: BGL_SCENE, entries: [{ binding: 0, resource: { buffer: g } }, { binding: 1, resource: repS }, { binding: 2, resource: noiseTex.createView() },
   { binding: 3, resource: strataTex.createView() }, { binding: 4, resource: shadowView }, { binding: 5, resource: cmpS }, { binding: 6, resource: skyTex.createView({ dimension: 'cube' }) }, { binding: 7, resource: glyphTex.createView() }] });
 const bgMain = sceneBG(gMain), bgPhoto = sceneBG(gPhoto);
+const bgSpine = gpu.createBindGroup({ layout: BGL_SPINE, entries: [{ binding: 4, resource: { buffer: areoBuf } }] });
 const bgShMain = gpu.createBindGroup({ layout: BGL_SHG, entries: [{ binding: 0, resource: { buffer: gMain } }] }), bgShPhoto = gpu.createBindGroup({ layout: BGL_SHG, entries: [{ binding: 0, resource: { buffer: gPhoto } }] });
 const terrBG = (t) => gpu.createBindGroup({ layout: BGL_TERR, entries: [{ binding: 0, resource: { buffer: t.u } }, { binding: 1, resource: t.h.createView() }, { binding: 2, resource: t.nm.createView() }, { binding: 3, resource: t.m.createView() }] });
 const bgTin = terrBG(TIN), bgTfar = terrBG(TFAR);
@@ -456,30 +466,35 @@ const runs = (A, n, t, vis) => {
   }
   return n;
 };
-// one joint into bucket k: from a template in plant space when o is the plant's offset into CH, else copied as it is
-const cjOut = (k, A, j, o) => {
+// one joint into bucket k with halo h: from a template in plant space when o is the plant's offset into CH, else copied as it is
+const cjOut = (k, A, j, o, h) => {
   const s = j * IS, w = cjFill[k]++ * IS;
-  if (o < 0) { for (let c = 0; c < IS; c++) cjData[w + c] = A[s + c]; return; }
+  if (o < 0) { for (let c = 0; c < IS; c++) cjData[w + c] = A[s + c]; cjData[w + 8] = h; return; }
   const S = CH[o + 3], qx = CH[o + 4], qy = CH[o + 5], qz = CH[o + 6], qw = CH[o + 7], vx = A[s] * S, vy = A[s + 1] * S, vz = A[s + 2] * S;
   const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx), bx = A[s + 4], by = A[s + 5], bz = A[s + 6], bw = A[s + 7];
   cjData[w] = CH[o] + vx + qw * tx + qy * tz - qz * ty; cjData[w + 1] = CH[o + 1] + vy + qw * ty + qz * tx - qx * tz; cjData[w + 2] = CH[o + 2] + vz + qw * tz + qx * ty - qy * tx;
   cjData[w + 3] = A[s + 3] * S;
   cjData[w + 4] = qw * bx + qx * bw + qy * bz - qz * by; cjData[w + 5] = qw * by - qx * bz + qy * bw + qz * bx;
   cjData[w + 6] = qw * bz + qx * by - qy * bx + qz * bw; cjData[w + 7] = qw * bw - qx * bx - qy * by - qz * bz;
-  cjData[w + 8] = 0; cjData[w + 9] = A[s + 9]; cjData[w + 10] = A[s + 10]; cjData[w + 11] = CH[o + 9];
+  cjData[w + 8] = h; cjData[w + 9] = A[s + 9]; cjData[w + 10] = A[s + 10]; cjData[w + 11] = CH[o + 9];
 };
-// keep the cap nearest plants of tier t, the seen ones first, and move the rest down a tier
+// keep the cap nearest plants of tier t, the seen ones first, and move the rest down a tier.
+// returns how far away the nearest seen plant that lost its place is
 const chCap = (t, cap) => {
-  let n = 0;
+  let n = 0, c = 1e9;
   for (let p = 0; p < NCH; p++) { chWin[p] = 0; if (chTier[p] === t) n++; }
-  if (n <= cap) return;
+  if (n <= cap) return c;
   for (let k = 0; k < cap; k++) {
     let b = -1;
     for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p] && (b < 0 || chD[p] + (chSeen[p] ? 0 : 1e4) < chD[b] + (chSeen[b] ? 0 : 1e4))) b = p;
     chWin[b] = 1;
   }
-  for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p]) chTier[p] = t + 1;
+  for (let p = 0; p < NCH; p++) if (chTier[p] === t && !chWin[p]) { chTier[p] = t + 1; if (chSeen[p] && chD[p] < c) c = chD[p]; }
+  return c;
 };
+// one over where the middle tier's cap cuts off, eased so the cutoff never jumps; plants near it hand their spines
+// to the halo before they lose their place. 0 while the cap keeps every plant; it snaps after a jump, as the eye does
+let chIc = 0;
 // sort the cholla into tiers and buckets, and upload this frame's instances. keep reuses the last view's tiers,
 // so both eyes in VR draw a plant the same way; a plant only this eye sees gets at most the far mesh
 const listCholla = (shadows, keep) => {
@@ -493,7 +508,7 @@ const listCholla = (shadows, keep) => {
     else if (!seen) t = shadows && d < CH_SH ? max(t, 1) : -1;
     chTier[p] = t; chSeen[p] = seen ? 1 : 0; chD[p] = d;
   }
-  if (!keep) { chCap(0, CJ_CAP0); chCap(1, CJ_CAP1); }
+  if (!keep) { chCap(0, CJ_CAP0); const c = chCap(1, CJ_CAP1); chIc += ((c < 1e9 ? 1 / c : 0) - chIc) * (exSnap > 0 ? 1 : min(F[DT] * 6, 1)); }
   cjN.fill(0); cfN.fill(0);
   for (let p = 0; p < NCH; p++) {
     const t = chTier[p], tm = CH[p * CHOLLA_IS + 8];
@@ -509,13 +524,17 @@ const listCholla = (shadows, keep) => {
     const t = chTier[p];
     if (t < 0) continue;
     const o = p * CHOLLA_IS, tm = CH[o + 8], j = !chSeen[p] ? 16 : t === 2 && chD[p] >= CH_SH ? 12 : t * 4;
+    // the spines thin out to the halo over the far end of the middle tier, or as a plant nears the cap's cutoff;
+    // beyond it the halo is all there is
+    const px = chD[p] * VMPP, hc = (chD[p] * chIc - 0.8) / 0.2;
+    const h = t === 0 ? 0 : t === 1 ? min(max((px - 0.010) / 0.004, hc, 0), 1) : 1, hs = h * h * (3 - 2 * h);
     if (t >= 2) {
       const w = cfFill[tm * 3 + (chSeen[p] ? (chD[p] < CH_SH ? 1 : 2) : 0)]++ * IS;
       for (let c = 0; c < 8; c++) cfData[w + c] = CH[o + c];
-      cfData[w + 8] = 0; cfData[w + 9] = 0; cfData[w + 10] = 1; cfData[w + 11] = CH[o + 9];
+      cfData[w + 8] = 1; cfData[w + 9] = 0; cfData[w + 10] = 1; cfData[w + 11] = CH[o + 9];
     }
-    if (t <= 1) for (let v = 0; v < CJ_NV; v++) for (let i = CJT_O[tm * 5 + v]; i < CJT_O[tm * 5 + v + 1]; i++) cjOut(j + v, CJT, i, o);
-    if (t <= 1 || (t === 2 && chSeen[p])) for (let v = 0; v < CJ_NV; v++) for (let i = CJF_O[p * 4 + v]; i < CJF_O[p * 4 + v + 1]; i++) cjOut(j + v, CJF, i, -1);
+    if (t <= 1) for (let v = 0; v < CJ_NV; v++) for (let i = CJT_O[tm * 5 + v]; i < CJT_O[tm * 5 + v + 1]; i++) cjOut(j + v, CJT, i, o, hs);
+    if (t <= 1 || (t === 2 && chSeen[p])) for (let v = 0; v < CJ_NV; v++) for (let i = CJF_O[p * 4 + v]; i < CJF_O[p * 4 + v + 1]; i++) cjOut(j + v, CJF, i, -1, hs);
   }
   if (cjFill[19]) gpu.queue.writeBuffer(cjVB, 0, cjData, 0, cjFill[19] * IS);
   if (cfFill[CJ_NT * 3 - 1]) gpu.queue.writeBuffer(cfVB, 0, cfData, 0, cfFill[CJ_NT * 3 - 1] * IS);
@@ -579,6 +598,12 @@ const drawCholla = (ps, shadow) => {
   }
   ps.setVertexBuffer(1, instVB);
 };
+// the spines of the near two tiers, 8 or 3 to an areole; the shadow pass leaves out the plants nobody sees.
+// the base vertex tells the shader the joint shape and density
+const drawSpines = (ps) => {
+  ps.setBindGroup(1, bgSpine); ps.setVertexBuffer(0, cjVB); ps.setIndexBuffer(spineIB, 'uint16');
+  for (let k = 0; k < 8; k++) if (cjN[k]) ps.drawIndexed(CJA_N[k & 3] * (k < 4 ? 8 : 3) * 6, cjN[k], 0, (k < 4 ? k & 3 : 4 + (k & 3)) << 20, cjAt[k]);
+};
 const drawRuns = (ps, A, a, b) => { for (let i = a; i < b; i++) ps.drawIndexed(A[i * 4 + 1], A[i * 4 + 3], A[i * 4], 0, A[i * 4 + 2]); };
 const shadowPass = { colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } };
 const mainPass = { colorAttachments: [{ view: null, resolveTarget: null, clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'discard' }], depthStencilAttachment: { view: null, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' } };
@@ -590,6 +615,7 @@ const drawScene = (enc, pass, P, bg, bgSh, noSh) => {
     ps.setBindGroup(0, bgSh);
     ps.setPipeline(shTerr); drawTerrain(ps, true);
     ps.setPipeline(shMesh); ps.setVertexBuffer(0, meshVB); ps.setVertexBuffer(1, instVB); ps.setIndexBuffer(meshIB, 'uint32'); drawRuns(ps, DS, 0, nSN); drawCholla(ps, true);
+    ps.setPipeline(shSpine); drawSpines(ps);
     ps.end();
   }
   const ps = enc.beginRenderPass(pass);
@@ -601,6 +627,8 @@ const drawScene = (enc, pass, P, bg, bgSh, noSh) => {
   ps.setPipeline(P.sky); ps.draw(3);
   ps.setPipeline(P.star); ps.setVertexBuffer(0, starVB); ps.draw(4, NSTAR);
   ps.setPipeline(P.streak); ps.setVertexBuffer(0, streakVB); ps.draw(4, 4);
+  // the spines blend over everything behind them, the sky and stars included, and write no depth
+  ps.setPipeline(P.spine); drawSpines(ps);
   ps.setPipeline(P.glow); ps.setVertexBuffer(0, glowVB); ps.draw(4, light ? NDYN + NGLINT : NDYN);
   if (light) { ps.setPipeline(P.mote); ps.draw(4, 5000); }
   ps.end();
