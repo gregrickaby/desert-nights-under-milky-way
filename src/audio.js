@@ -279,11 +279,18 @@ function mkSound(ac) {
   const swG = G(0, sc), swF = BQ('highpass', 400, 0.8, swG); src(white, 1, swF);
   const subG = G(0, sc), subO = osc('sine', 40, subG), thG = G(0, sc); src(brown, 1, BQ('lowpass', 160, 0.7, thG));
   const CL = [1, 1.0595, 1.4142];   // cluster: root, minor second, tritone
-  // the craft: a deep hum of beating partials through the hull that throbs slowly, a faint turbine whine and air turbulence
-  const uP = pan([0, -500, 0], 90, 1, bus), uG = G(0, uP), uTh = G(0.75, uG), uHum = BQ('lowpass', 420, 0.8, uTh), uW = G(0, uP), uR = G(0, uP), uRF = BQ('bandpass', 300, 0.9, uR);
+  // the craft: a deep hum of low noise rung through narrow hull resonances, so it beats and swells unevenly,
+  // a slow throb, a level that drifts with the air, a faint turbine whine and air turbulence
+  const uP = pan([0, -500, 0], 90, 1, bus), uG = G(0, uP), uDr = G(1, uG), uTh = G(0.75, uDr), uHum = BQ('lowpass', 420, 0.8, uTh), uW = G(0, uP), uR = G(0, uP), uRF = BQ('bandpass', 300, 0.9, uR);
   osc('sine', 0.55, G(0.25, uTh.gain)); uG.connect(G(0.04, echoIn)); src(brown, 0.8, uRF);
-  const uO = [[46, 'sine', 1], [46.7, 'sine', 0.8], [92.3, 'sawtooth', 0.35], [138.9, 'triangle', 0.3], [185.1, 'sawtooth', 0.12]].map(([f, ty, a]) => { const o = osc(ty, f, G(a, uHum)); src(wob, rr(0.2, 0.4), G(6, o.detune)); return o; });
-  const uWo = [1210, 1216].map((f) => { const o = osc('sine', f, G(0.5, uW)); src(wob, rr(0.5, 1), G(15, o.detune)); return o; });
+  const uOf = [46, 46.7, 92.3, 138.9, 185.1], uOa = [1, 0.8, 0.5, 0.35, 0.15], uWf = [1210, 2425];
+  const uO = uOf.map((f, i) => { const b = BQ('bandpass', f, 40, G(33 * uOa[i], uHum)); src(brown, rr(0.9, 1.1), b); return b; });
+  const uWo = uWf.map((f, i) => { const b = BQ('bandpass', f, 80, G(40 * (i ? 0.3 : 1), uW)); src(white, rr(0.9, 1.1), BQ('lowpass', 3000, 0.7, b)); return b; });
+  src(wob, 0.15, G(0.2, uDr.gain));
+  // the sonic boom: a double bang low passed by the distance, a rumble tail, and a strong send so it rolls off the mesas
+  const bbP = pan([0, -500, 0], 90, 1, bus), bbL = BQ('lowpass', 240, 0.7, bbP), bbN = G(0, bbL), bbR = G(0, bbP);
+  N(ConstantSourceNode, { offset: 1 }, bbN); src(brown, 1, BQ('lowpass', 110, 0.7, bbR));
+  bbL.connect(G(0.3, echoIn)); bbR.connect(G(0.2, echoIn));
   // the beam-out: glassy inharmonic partials that flicker and climb, an airy rising rush, and the clap of air filling the space it leaves
   const bmP = pan([0, -500, 0], 4, 1, bus), bmG = G(0, bmP), bmN = G(0, bmP), bmNF = BQ('bandpass', 1000, 1.4, bmN), bmK = G(0, bmP), bmKo = osc('sine', 60, bmK);
   src(white, 1, bmNF); src(brown, 1, BQ('lowpass', 260, 0.7, G(2, bmK))); bmG.connect(G(0.08, echoIn)); bmK.connect(G(0.1, echoIn));
@@ -486,8 +493,15 @@ function mkSound(ac) {
       w.cancelScheduledValues(t); w.setValueAtTime(0, t); w.linearRampToValueAtTime(0.05, t + 3); w.setValueAtTime(0.05, T); w.linearRampToValueAtTime(0.12, T + 0.4); w.linearRampToValueAtTime(0, E);
       r.cancelScheduledValues(t); r.setValueAtTime(0, t); r.linearRampToValueAtTime(0.03, t + 2); r.setValueAtTime(0.03, T); r.linearRampToValueAtTime(0.5, T + 0.35); r.linearRampToValueAtTime(0, E + 0.3);
       rf.cancelScheduledValues(t); rf.setValueAtTime(300, t); rf.setValueAtTime(300, T); rf.exponentialRampToValueAtTime(1800, T + 0.3); rf.exponentialRampToValueAtTime(250, E);
-      for (let i = 0; i < uO.length; i++) { const d = uO[i].detune; d.cancelScheduledValues(t); d.setValueAtTime(0, t); d.setValueAtTime(0, T + 0.3); d.linearRampToValueAtTime(-600, E); }
-      for (let i = 0; i < uWo.length; i++) { const f = uWo[i].frequency, b = i ? 1216 : 1210; f.cancelScheduledValues(t); f.setValueAtTime(b, t); f.setValueAtTime(b, T); f.exponentialRampToValueAtTime(b * 1.9, T + 0.6); f.exponentialRampToValueAtTime(b * 1.25, E); }
+      // the hum drops a tritone as it recedes, and the whine climbs as it spools up
+      for (let i = 0; i < uO.length; i++) { const f = uO[i].frequency, b = uOf[i]; f.cancelScheduledValues(t); f.setValueAtTime(b, t); f.setValueAtTime(b, T + 0.3); f.exponentialRampToValueAtTime(b * 0.707, E); }
+      for (let i = 0; i < uWo.length; i++) { const f = uWo[i].frequency, b = uWf[i]; f.cancelScheduledValues(t); f.setValueAtTime(b, t); f.setValueAtTime(b, T); f.exponentialRampToValueAtTime(b * 1.9, T + 0.6); f.exponentialRampToValueAtTime(b * 1.25, E); }
+      // the boom leaves the path half a second into the dash and reaches you at the speed of sound
+      const bx = x + 105, by = y + 40, bz = z - 75, tb = T + 0.5 + hypot(bx - F[CX], by - F[CY], bz - F[CZ]) / 343, n = bbN.gain, q = bbR.gain;
+      place(bbP, bx, by, bz, t); n.cancelScheduledValues(t); q.cancelScheduledValues(t);
+      n.setValueAtTime(0, t); n.setValueAtTime(0.5, tb); n.linearRampToValueAtTime(-0.5, tb + 0.11); n.setValueAtTime(0, tb + 0.11);
+      n.setValueAtTime(0.35, tb + 0.19); n.linearRampToValueAtTime(-0.35, tb + 0.3); n.setValueAtTime(0, tb + 0.3);
+      q.setValueAtTime(0, t); q.setValueAtTime(0, tb); q.linearRampToValueAtTime(0.5, tb + 0.08); q.setTargetAtTime(0, tb + 0.3, 0.7);
       pn.positionX.setValueAtTime(x, T); pn.positionY.setValueAtTime(y, T); pn.positionZ.setValueAtTime(z, T);
       // the flight path speeds up with the square of time, as the visuals do
       for (let k = 1; k <= 3; k++) { const s = k * k * 0.25, tk = T + k * 0.5; pn.positionX.linearRampToValueAtTime(x + 420 * s, tk); pn.positionY.linearRampToValueAtTime(y + 160 * s, tk); pn.positionZ.linearRampToValueAtTime(z - 300 * s, tk); }
