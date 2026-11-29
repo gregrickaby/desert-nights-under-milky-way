@@ -112,10 +112,6 @@ That writes a new `index.html`. `npm run build:readable` writes an unminified ve
 
 Each push to `main` deploys the site to GitHub Pages.
 
-## A new engine
-
-[`engine`](engine) holds an experimental rewrite that chases photorealism and isn't bound to one file. It's a separate project in early days. You can try it at [`/engine/`](https://gregrickaby.github.io/desert-nights-under-milky-way/engine/), and [`AGENTS.md`](AGENTS.md) tracks its progress.
-
 ## Credits
 
 Inspired by [Abyssal Garden](https://github.com/Noniv/abyssal-garden) and [web-ocean](https://github.com/Noniv/web-ocean) by [Maksymilian Dendura](https://github.com/Noniv).

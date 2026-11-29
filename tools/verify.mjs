@@ -1,6 +1,6 @@
 // Drives dev.html in Chrome and saves renders, photos, the audio report and the benchmark to verification.
 //   node tools/verify.mjs smoke | views | fly | photos | audio [scare|fx] | bench | pose x y z lx ly lz light name
-// Build dev.html first: npm run build:dev. PAGE=engine runs the new engine instead (QUERY=?tier=low and so on).
+// Build dev.html first: npm run build:dev.
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,13 +20,8 @@ const errors = [];
 page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || m.type() === 'warning') { errors.push(t); console.log(`[${m.type()}] ${t.slice(0, 1500)}`); } });
 page.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror] ' + e.message); });
 const t0 = Date.now();
-// PAGE=engine serves the new engine over http for the run; anything else is a file next to the repo root
-let server = null, url;
-if (process.env.PAGE === 'engine') {
-  const { serve } = await import('./serve.mjs');
-  server = await serve(0);
-  url = `http://127.0.0.1:${server.address().port}/engine/${process.env.QUERY || ''}`;
-} else url = pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href;
+// PAGE picks another file next to the repo root
+const url = pathToFileURL(path.join(root, process.env.PAGE || 'dev.html')).href;
 await page.goto(url);
 try { await page.waitForFunction(() => document.body.classList.contains('ready') || document.body.classList.contains('err'), { timeout: 120000 }); } catch { console.log('timeout waiting for load'); }
 const state = await page.evaluate(() => ({ cls: document.body.className, load: document.getElementById('load').textContent, info: window.dn?.info() }));
@@ -69,4 +64,3 @@ try {
 } catch (e) { console.log('FAILED: ' + e.message); }
 console.log(`${errors.length} console errors/warnings`);
 await browser.close();
-server?.close();

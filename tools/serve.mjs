@@ -1,4 +1,4 @@
-// static file server for the new engine. run it yourself: node tools/serve.mjs [port]
+// static file server for dev.html and index.html. run it yourself: node tools/serve.mjs [port]
 // cross-origin isolation headers are on so SharedArrayBuffer and precise timers stay available.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -37,5 +37,5 @@ export function serve(port = 8080) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.argv[2]) || 8080;
   await serve(port);
-  console.log(`http://localhost:${port}/engine/`);
+  console.log(`http://localhost:${port}/dev.html`);
 }
