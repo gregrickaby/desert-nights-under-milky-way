@@ -42,7 +42,8 @@ const setMode = (m) => { mode = m; const c = document.body.classList; c.toggle('
 const startExposure = () => {
   eT = SHUT[CAM[0]]; eT0 = F[SKYT];
   const trail = eT * 7.2921e-5 * (PW / 2) / (CAMT * 1.5);
-  eN = clamp(ceil(trail * 2.4), 16, 128); eTotal = clamp(round(eT * 5), 40, 280); eI = eF = 0;
+  // the exposure runs for a few real seconds, long enough to paint with the beam, sampled often enough for a smooth stroke
+  eTotal = clamp(eT / 4, 2, 15); eN = clamp(max(ceil(trail * 2.4), ceil(eTotal * 30)), 16, 256); eI = eF = 0;
   basis(CB, F[YAW], F[PIT]);
   $('et').textContent = `Exposing ${eT} s   (move the mouse to paint with the flashlight)`;
   setMode(2); shutterSound();
@@ -66,7 +67,7 @@ const subFrame = (i) => {
   gpu.queue.submit([enc.finish()]);
 };
 const exposeStep = () => {
-  eF++;
+  eF += F[DT];
   for (let n = 0; n < 2 && eI < eN && eI <= eF * eN / eTotal; n++) subFrame(eI++);
   progEl.style.width = min(100, eF / eTotal * 100) + '%';
   if (eI >= eN && eF >= eTotal) develop();
