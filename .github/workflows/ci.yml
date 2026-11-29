@@ -23,7 +23,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # type-check the engine and run the unit tests
+      # bundle in memory to catch syntax errors
       - run: npm run check
-      # the legacy single-file build must still finish
+      # the single-file build must finish
       - run: npm run build
