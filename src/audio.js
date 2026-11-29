@@ -246,9 +246,21 @@ function mkSound(ac) {
   const ratIn = BQ('highpass', 2600, 0.7, N(BiquadFilterNode, { type: 'peaking', frequency: 7500, Q: 1.1, gain: 3 }, BQ('lowpass', 13000, 0.7, ratI)));
   const ratLo = G(1, ratIn), ratHi = G(0, ratIn), ratS = [src(rattleBuf(42, 9), 1, ratLo), src(rattleBuf(72, 7), 1, ratHi)];
   src(wob, 0.7, G(0.25, ratI.gain));
-  // switch clicks and the camera shutter: short transients through small resonances, a motor whir, a faint room
-  const cO = G(1, out, wetIn), cN = G(0, cO), cB = G(0, cO), cP = G(0, cO), cW = G(0, cO), cWA = G(0.5, cW), cPo = osc('sine', 4300, cP);
-  src(white, 1, BQ('bandpass', 3800, 1.1, cN)); src(white, 0.9, BQ('bandpass', 950, 1.8, cB)); src(white, 1.1, BQ('bandpass', 2100, 2, cWA)); osc('square', 170, G(0.5, cWA.gain));
+  // switch clicks and the camera shutter: short noise transients for the contact, sharp strikes that ring the parts' own
+  // resonances (the switch's plastic rocker and its spring, the camera body), the shutter's recocking motor and a faint room
+  const cO = G(1, out, wetIn), cN = G(0, cO), cB = G(0, cO), cW = G(0, cO), cWA = G(0.5, cW);
+  src(white, 1, BQ('bandpass', 3800, 1.1, cN)); src(white, 0.9, BQ('bandpass', 950, 1.8, cB));
+  // the motor: brush commutation pulses with a little jitter, through the gear train's whine and the body
+  const motor = nbuf(1, (d, n) => { const k = round(n * 310 / sr); for (let p = 0; p < k; p++) { const i = floor((p + rr(-0.1, 0.1) + k) * n / k) % n; for (let j = 0; j < 40; j++) d[(i + j) % n] += (rnd() * 2 - 1) * exp(-j / 10); } });
+  const cMs = src(motor, 1, BQ('bandpass', 2100, 2, cWA), BQ('bandpass', 640, 3, G(0.6, cWA)));
+  // a strike decays with ST, a one-pole lowpass at 1 / (2 pi ST); a mode of decay tau rings at about 2 ST / tau of it,
+  // so this gain gives each mode a peak of a
+  const ST = 1e-4, cS = G(1e-7), cC = G(1e-7), cK = G(1e-7); N(ConstantSourceNode, { offset: 1 }, cS, cC, cK);
+  const mode = (s, f, tau, a) => { const b = BQ('bandpass', f, PI * f * tau, G(a * tau / (2 * ST) * hypot(1, 2 * PI * f * ST), cO)); s.connect(b); return b; };
+  for (const [f, tau, a] of [[2200, 0.003, 0.12], [3550, 0.0025, 0.1], [5100, 0.002, 0.07], [7300, 0.0015, 0.04]]) mode(cS, f, tau, a);
+  for (const [f, tau, a] of [[420, 0.008, 0.08], [1250, 0.006, 0.1], [2650, 0.004, 0.12], [4100, 0.003, 0.09], [6900, 0.002, 0.05]]) mode(cC, f, tau, a);
+  const cKb = mode(cK, 4300, 0.006, 0.03);
+  const strike = (p, t, a) => { p.setValueAtTime(a, t); p.setTargetAtTime(1e-7, t, ST); };
   // ---- the scare score: two bowed string sections, a sub hit and a concert hall, outside the world's 3d space ----
   // hall: a stereo impulse, early reflections then a 2.6 s tail that darkens as it decays
   const hallIR = new AudioBuffer({ length: round(sr * 3.4), numberOfChannels: 2, sampleRate: sr });
@@ -523,16 +535,25 @@ function mkSound(ac) {
       c.cancelScheduledValues(t); c.setValueAtTime(0, t); c.linearRampToValueAtTime(0.5, t + 0.36); c.setValueAtTime(0.5, t + 1.26); c.linearRampToValueAtTime(0, tc);
       k.cancelScheduledValues(t); hit(k, tc, 0.6, 0.08); bmX.gain.cancelScheduledValues(t); hit(bmX.gain, tc, 0.3, 0.012);
     },
-    // n = 1: a tactile switch, press then latch. n = 2: the shutter: mirror up with a thump, two curtains, mirror back, the motor recocks
+    // n = 1: a tactile switch: the rocker presses, then latches with a ping of its spring.
+    // n = 2: a mirrorless shutter: the curtain snaps shut and bounces, the first curtain opens, the motor spins up and recocks
     click(t, n) {
-      const N_ = cN.gain, B = cB.gain, P = cP.gain, W = cW.gain; N_.cancelScheduledValues(t); B.cancelScheduledValues(t); P.cancelScheduledValues(t); W.cancelScheduledValues(t);
+      // the contact noises are shared; the resonances and the motor are cancelled only by the branch that plays them,
+      // so a switch pressed during the shutter leaves the motor's run alone
+      const N_ = cN.gain, B = cB.gain, W = cW.gain, S = cS.gain, C = cC.gain, K = cK.gain;
+      N_.cancelScheduledValues(t); B.cancelScheduledValues(t);
       if (n < 2) {
-        hit(N_, t, 0.25, 0.0025); hit(B, t, 0.15, 0.006); cPo.frequency.setValueAtTime(rr(4000, 4600), t); hit(P, t, 0.05, 0.004);
-        hit(N_, t + 0.009, 0.18, 0.002); hit(B, t + 0.009, 0.1, 0.005);
+        S.cancelScheduledValues(t); K.cancelScheduledValues(t);
+        const f = rr(4000, 4600); cKb.frequency.setValueAtTime(f, t - 0.002); cKb.Q.setValueAtTime(PI * f * 0.006, t - 0.002);
+        hit(N_, t, 0.2, 0.0025); hit(B, t, 0.1, 0.005); strike(S, t, rr(0.8, 1));
+        hit(N_, t + 0.009, 0.14, 0.002); strike(S, t + 0.009, rr(0.6, 0.8)); strike(K, t + 0.0095, 1);
       } else {
-        hit(B, t, 0.35, 0.012); hit(N_, t + 0.002, 0.3, 0.004); hit(N_, t + 0.014, 0.22, 0.002); hit(N_, t + 0.024, 0.2, 0.002);
-        hit(B, t + 0.09, 0.28, 0.01); hit(N_, t + 0.091, 0.25, 0.003); cPo.frequency.setValueAtTime(3100, t + 0.09); hit(P, t + 0.091, 0.04, 0.01);
-        W.setValueAtTime(0, t + 0.11); W.linearRampToValueAtTime(0.06, t + 0.13); W.setValueAtTime(0.06, t + 0.22); W.linearRampToValueAtTime(0, t + 0.26);
+        W.cancelScheduledValues(t); C.cancelScheduledValues(t);
+        hit(B, t, 0.25, 0.01); hit(N_, t + 0.001, 0.25, 0.003); strike(C, t + 0.001, 1); strike(C, t + 0.013, 0.35); hit(N_, t + 0.013, 0.12, 0.002);
+        hit(B, t + 0.055, 0.18, 0.008); hit(N_, t + 0.056, 0.2, 0.003); strike(C, t + 0.056, 0.8);
+        const r = cMs.playbackRate; r.cancelScheduledValues(t); r.setValueAtTime(0.6, t + 0.075); r.linearRampToValueAtTime(1, t + 0.11);
+        W.setValueAtTime(0, t + 0.075); W.linearRampToValueAtTime(0.07, t + 0.09); W.setValueAtTime(0.07, t + 0.16); W.linearRampToValueAtTime(0, t + 0.19);
+        strike(C, t + 0.19, 0.3);
       }
     },
     // a coyote pack: the lead yips and then holds a note; the rest come in over each other with held notes at their own pitches,
