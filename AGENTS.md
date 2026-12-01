@@ -83,6 +83,8 @@ The three gates. Run them only when asked or when a change touches what they mea
 - Visual: a critic subagent sees only the renders, never code or reasoning. Judge against real night and flashlight photography, not against games. Cover at least 2 sky views, 2 flashlight-on-critter views with eyeshine, 1 slot canyon view and 1 UV view, plus fly-through frames for shimmer, aliasing, popping, star flicker and banding. Iterate until nothing is above "minor".
 - Audio: no clipping, clicks, dropouts or audible loops. HRTF panning, distance falloff and reverb in the slot canyon.
 - Performance: on the M1 Max, `bench` shows GPU ≤ 14 ms average and no frame over 16.7 ms.
+- A/B timing alternates old and new builds run by run (A, B, A, B), same size and mode, and reports the `perf-report.json` fields plus headless or headed. A look change goes behind a URL flag, off by default, with up to three options on one contact sheet for the user to pick; remove the flag once the pick ships.
+- `docs/techniques.md` records each look or perf approach tried (pose, commit, judge, status, result); read it before that kind of work. `docs/decisions.md` lists looks and features the user decided or rejected, in their words; never re-propose a rejection.
 
 ## Don'ts
 
