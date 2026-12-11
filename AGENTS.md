@@ -30,6 +30,7 @@ When they conflict, in this order:
 - Linear HDR until the final pass. Exposure, white balance and noise come from the camera and eye model in `SH_POST`, not artistic tone curves. The eye meters each frame in `SH_EXPO` and never adapts brighter than the night exposure.
 - HDR output: when `matchMedia('(dynamic-range: high)')` matches, the canvas is `rgba16float` with `toneMapping: { mode: 'extended' }` and `display-p3`; otherwise SDR sRGB. VR, the camera viewfinder and saved photos stay SDR. Both paths share one grade: the curve matches SDR through shadows and midtones, and only highlights, bright stars and their glare use the headroom. `HDR_PEAK` is an assumed headroom, since the web can't query the real one. The SDR picture must not look like a clipped HDR one. Follow a mid-session switch between displays. `?sdr` forces SDR, and `?linear` or `?encoded` overrides the canvas encoding probe.
 - Thin and small things (spines, grass, fur, stars) must stay stable in motion.
+- Every sound reaches the realism of the string-section jump scare: layered, humanized voices (ensembles, jitter, noise, body or formant filters, real reverb or air absorption), never a bare oscillator with linear ramps. No samples, no libraries, fixed audio graph. A sound like a 16-bit game fails. Render a WAV (`node tools/verify.mjs audio scare` or similar) so Greg can listen.
 - Audio: build the graph at init and reuse pooled voices. No `AudioNode` creation per event.
 
 ## Layout
