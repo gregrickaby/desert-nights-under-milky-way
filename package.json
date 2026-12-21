@@ -14,8 +14,8 @@
     "dev": "node tools/serve.mjs"
   },
   "devDependencies": {
-    "@evilmartians/lefthook": "2.3.2",
+    "@evilmartians/lefthook": "2.3.3",
     "esbuild": "^0.28.2",
-    "puppeteer-core": "^26.1.0"
+    "puppeteer-core": "^26.3.0"
   }
 }
