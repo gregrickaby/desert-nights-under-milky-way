@@ -61,7 +61,7 @@ npm run check
 
 `npm run check` bundles and minifies in memory to catch syntax errors and writes nothing. `npm run build` writes `index.html`, `npm run build:readable` an unminified one, and `npm run build:dev` writes `dev.html` with the verification hooks. `npm run dev` serves the project root on port 8080; QA at `http://localhost:8080/dev.html` after `npm run build:dev`.
 
-CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every push to `main` and every pull request. `.github/workflows/pages.yml` builds `index.html` and deploys it alone to GitHub Pages. Every change comes as a pull request. Leave `npm run build` to CI.
+CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on every pull request. `.github/workflows/pages.yml` builds `index.html` and deploys it alone to GitHub Pages. Every change comes as a pull request. Leave `npm run build` to CI.
 
 There are no unit tests and no linter. Don't add either unless asked.
 
@@ -94,7 +94,7 @@ The three gates. Run them only when asked or when a change touches what they mea
 
 ## Review
 
-`code-review` reads this section on top of the rules above.
+Local reviews and the GitHub review (`.github/workflows/claude-code-review.yml`) both follow [docs/review.md](docs/review.md), on top of the rules above and this section. Comment `@claude review` for another pass. Both Claude workflows need the `CLAUDE_CODE_OAUTH_TOKEN` secret.
 
 - Review `.js`, `.mjs`, `.json`, `.yml` and Markdown. Skip `index.html` and `dev.html`.
 - Frame loop: no garbage in `main.js`'s frame loop or anything it calls. Buffers and typed arrays are preallocated.
@@ -110,6 +110,6 @@ The three gates. Run them only when asked or when a change touches what they mea
 
 `commit` reads this section.
 
-- Ships by PR: work on a branch (`issue-<n>` for an issue), open a PR with `gh pr create`, and never commit or push to `main`. Greg reviews and merges. CI runs `npm run check` and `npm run build` on each PR; the merge deploys to GitHub Pages.
+- Ships by PR: work on a branch (`issue-<n>` for an issue), open a PR with `gh pr create`, and never commit or push to `main`. Auto-merge merges it once the checks pass and the review is settled. Turn it off before another push, and never merge directly. Greg merges PRs that get no review: Dependabot, forks, and PRs that edit `claude-code-review.yml`. CI runs `npm run check` and `npm run build` on each PR; the merge deploys to GitHub Pages.
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`.
 - Commit `index.html` with the `src/` change that regenerated it, never on its own. `dev.html` is ignored.
