@@ -67,19 +67,7 @@ There are no unit tests and no linter. Don't add either unless asked.
 
 ## Verification
 
-The three gates. Run them only when asked or when a change touches what they measure. Build `dev.html` first, then run `node tools/verify.mjs <cmd>`:
-
-| Command | Output |
-| --- | --- |
-| `smoke` | Loads the page and reports console errors |
-| `views [i…]` | `view1–6.png`, the fixed critic poses at 2560×1440 (`CROP=1` adds center crops) |
-| `pose x y z lx ly lz light name` | One render. `light` is 0 off, 1 flashlight, 2 UV, 3 red |
-| `fly [t…]` | Frames from the scripted flight (`SEQ=1` adds frame diffs) |
-| `audio [scare\|fx]` | 60 s render, peak level, clipping and spectrogram |
-| `bench` | `perf-report.json` with GPU timestamps and frame times |
-| `photos`, `eggs` | Long-exposure camera shots and the hidden extras |
-
-`CHROME`, `HEADED=1`, `SIZE=WxH` and `PAGE` override the defaults. Renders load with `?sdr`, because `toDataURL` clips an HDR canvas; `HDR=1` keeps HDR for checking the output path itself. The script assumes macOS Chrome with Metal. Say which machine produced every perf number.
+The three gates are visual, audio and performance. Run them only when asked or when a change touches what they measure. Build `dev.html` first, then run `node tools/verify.mjs <cmd>`. Before a run, read [docs/verification.md](docs/verification.md) for the commands, their output and the overrides. Say which machine produced every perf number.
 
 - Visual: a critic subagent sees only the renders, never code or reasoning. Judge against real night and flashlight photography, not against games. Cover at least 2 sky views, 2 flashlight-on-critter views with eyeshine, 1 slot canyon view and 1 UV view, plus fly-through frames for shimmer, aliasing, popping, star flicker and banding. Iterate until nothing is above "minor".
 - Audio: no clipping, clicks, dropouts or audible loops. HRTF panning, distance falloff and reverb in the slot canyon.
