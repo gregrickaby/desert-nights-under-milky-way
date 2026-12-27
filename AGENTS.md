@@ -82,7 +82,7 @@ The three gates are visual, audio and performance. Run them only when asked or w
 
 ## Review
 
-Local reviews and the GitHub review (`.github/workflows/claude-code-review.yml`) both follow [docs/review.md](docs/review.md), on top of the rules above and this section. Comment `@claude review` for another pass. Both Claude workflows need the `CLAUDE_CODE_OAUTH_TOKEN` secret.
+Local reviews and the GitHub review both follow [docs/review.md](docs/review.md), on top of the rules above and this section. The review bot runs when a PR opens, gets a push, reopens or leaves draft, and posts the `Code Review` check. It skips drafts and Dependabot. Docs-only PRs are reviewed too. Comment `@agent review` for another pass; owner mentions of `@agent` in issues and PRs also get a reply.
 
 - Review `.js`, `.mjs`, `.json`, `.yml` and Markdown. Skip `index.html` and `dev.html`.
 - Frame loop: no garbage in `main.js`'s frame loop or anything it calls. Buffers and typed arrays are preallocated.
@@ -98,6 +98,6 @@ Local reviews and the GitHub review (`.github/workflows/claude-code-review.yml`)
 
 `commit` reads this section.
 
-- Ships by PR: work on a branch (`issue-<n>` for an issue), open a PR with `gh pr create`, and never commit or push to `main`. Once `claude[bot]` approves the last push and each finding is settled, turn on auto-merge (`gh pr merge --auto --merge`). Turn it off before another push, and never merge directly. Greg merges PRs that get no review: Dependabot, forks, and PRs that edit `claude-code-review.yml`. CI runs `npm run check` and `npm run build` on each PR; the merge deploys to GitHub Pages.
+- Ships by PR: work on a branch (`issue-<n>` for an issue), open a PR with `gh pr create`, and never commit or push to `main`. Once the review bot approves the last push and each finding is settled, turn on auto-merge (`gh pr merge --auto --merge`). Turn it off before another push, and never merge directly. Greg merges PRs that get no review, such as Dependabot. CI runs `npm run check` and `npm run build` on each PR; the merge deploys to GitHub Pages.
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`.
 - Commit `index.html` with the `src/` change that regenerated it, never on its own. `dev.html` is ignored.
