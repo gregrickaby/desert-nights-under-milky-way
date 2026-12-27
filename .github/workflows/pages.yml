@@ -3,7 +3,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', '.claude/**']
+    paths-ignore: ['**.md', 'docs/**', '.agents/**']
   workflow_dispatch:
 
 concurrency:
